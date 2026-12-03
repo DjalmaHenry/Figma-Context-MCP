@@ -1,12 +1,12 @@
 {
-  "name": "figma-developer-mcp",
+  "name": "figlocal-mcp",
   "version": "0.13.2",
-  "mcpName": "io.github.GLips/Figma-Context-MCP",
-  "description": "Give your coding agent access to your Figma data. Implement designs in any framework in one-shot.",
+  "mcpName": "io.github.DjalmaHenry/figlocal-mcp",
+  "description": "Exact Figma designs for coding agents, read from a saved .fig file: no Figma API, no token, no paid seat.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "figma-developer-mcp": "dist/bin.js"
+    "figlocal-mcp": "dist/bin.js"
   },
   "files": [
     "dist",
@@ -39,9 +39,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GLips/Figma-Context-MCP.git"
+    "url": "git+https://github.com/DjalmaHenry/Figma-Context-MCP.git"
   },
-  "homepage": "https://www.framelink.ai",
+  "homepage": "https://github.com/DjalmaHenry/Figma-Context-MCP#readme",
   "keywords": [
     "figma",
     "mcp",

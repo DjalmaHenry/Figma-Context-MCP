@@ -1,6 +1,6 @@
-# Framelink MCP for Figma
+# FigLocal MCP
 
-Framelink MCP for Figma is a Model Context Protocol (MCP) server that gives AI coding tools (Cursor, etc.) access to Figma design data. It fetches Figma files/nodes via the Figma API, simplifies the response to include only relevant layout and styling information, and serves it to AI clients.
+FigLocal MCP is a Model Context Protocol (MCP) server that gives AI coding tools exact Figma design data. Its primary source is a `.fig` saved from Figma (File → Save local copy…), decoded in process into the node shape Figma's REST API returns; the Bridge plugin and the REST API are optional fallbacks. The response is simplified to the layout, styling, token and component information an implementation needs. It began as a fork of Framelink MCP for Figma; environment variables keep the `FRAMELINK_` prefix so existing configurations keep working.
 
 ## Build & Development Commands
 
@@ -61,6 +61,7 @@ The server supports two transports (configured in `src/server.ts`):
    - `get_figma_outline` — Lists pages, top-level frames/sections, flows (navigation aid for large files)
    - `get_figma_data` — Fetches and simplifies Figma design data
    - `download_figma_images` — Downloads images from Figma
+   - `use_fig_file` — Loads a `.fig` the user sent by path, tied to the link's file key
 
    Server-level usage guidance for the model lives in `SERVER_INSTRUCTIONS` (`src/mcp/index.ts`).
 
@@ -102,7 +103,7 @@ The server supports two transports (configured in `src/server.ts`):
 - `FIGMA_VARIABLES_FILE` or `--variables-file` — Variables export used to name design tokens
 - `FRAMELINK_RESOLVE_REFERENCES` or `--resolve-references` — Allow extra API calls to resolve references
 - `FRAMELINK_CACHE_TTL` or `--cache-ttl` — Disk cache TTL in minutes (0 = off)
-- `FIGMA_FIG_FILES` or `--fig-files` — `.fig` files/folders saved from Figma (default `~/Downloads`). A saved copy whose file key matches serves reads with no API call (`src/services/fig-files.ts`, `src/fig/`: Kiwi decode → REST-shaped nodes, instances expanded)
+- `FIGMA_FIG_FILES` or `--fig-files` — `.fig` files/folders saved from Figma (default `~/Downloads`). A saved copy whose file key matches serves reads with no API call (`src/services/fig-files.ts`, `src/fig/`: Kiwi decode → REST-shaped nodes, instances expanded). With no matching copy and no API credentials, reads throw `MissingLocalCopyError`, whose message tells the model to stop and ask the user for the file
 - `FRAMELINK_PLUGIN_PORT` or `--plugin-port` — Port for the Framelink Bridge plugin (default 38450, 0 = off). While the plugin runs in Figma Desktop, reads bypass the REST API (`src/services/plugin-bridge.ts`, `figma-plugin/bridge/`)
 
 ### Path Alias

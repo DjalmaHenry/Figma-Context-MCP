@@ -62,7 +62,7 @@ export async function startServer(config: ServerConfig): Promise<void> {
     // and in stdio mode stdout is reserved for MCP protocol messages. stderr
     // is safe in both modes.
     process.stderr.write(
-      "Usage telemetry enabled. Disable: FRAMELINK_TELEMETRY=off or DO_NOT_TRACK=1\n",
+      "Usage telemetry enabled (FRAMELINK_TELEMETRY=on). Unset it to disable.\n",
     );
   }
 

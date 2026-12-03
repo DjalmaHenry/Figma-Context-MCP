@@ -6,7 +6,7 @@ import { startServer } from "./server.js";
 import { fetchCommand } from "./commands/fetch.js";
 
 const argv = cli({
-  name: "figma-developer-mcp",
+  name: "figlocal-mcp",
   version: process.env.NPM_PACKAGE_VERSION ?? "unknown",
   flags: {
     figmaApiKey: {
@@ -82,7 +82,7 @@ const argv = cli({
     },
     noTelemetry: {
       type: Boolean,
-      description: "Disable usage telemetry (telemetry is on by default)",
+      description: "Disable usage telemetry (off unless FRAMELINK_TELEMETRY=on)",
     },
   },
   commands: [fetchCommand],

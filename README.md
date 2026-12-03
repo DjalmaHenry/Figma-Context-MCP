@@ -1,193 +1,179 @@
-<a href="https://www.framelink.ai/?utm_source=github&utm_medium=referral&utm_campaign=readme" target="_blank" rel="noopener">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://www.framelink.ai/github/HeaderDark.png" />
-    <img alt="Framelink" src="https://www.framelink.ai/github/HeaderLight.png" />
-  </picture>
-</a>
+# FigLocal MCP
 
-<div align="center">
-  <h1>Framelink MCP for Figma</h1>
-  <h3>Give your coding agent access to your Figma data.<br/>Implement designs in any framework in one-shot.</h3>
-  <a href="https://npmcharts.com/compare/figma-developer-mcp?interval=30">
-    <img alt="weekly downloads" src="https://img.shields.io/npm/dm/figma-developer-mcp.svg">
-  </a>
-  <a href="https://github.com/GLips/Figma-Context-MCP/blob/main/LICENSE">
-    <img alt="MIT License" src="https://img.shields.io/github/license/GLips/Figma-Context-MCP" />
-  </a>
-  <a href="https://framelink.ai/discord">
-    <img alt="Discord" src="https://img.shields.io/discord/1352337336913887343?color=7389D8&label&logo=discord&logoColor=ffffff" />
-  </a>
-  <br />
-  <a href="https://twitter.com/glipsman">
-    <img alt="Twitter" src="https://img.shields.io/twitter/url?url=https%3A%2F%2Fx.com%2Fglipsman&label=%40glipsman" />
-  </a>
-</div>
+**Exact Figma designs for your coding agent, read from a file you saved — no Figma API, no token,
+no paid seat.**
 
-<br/>
+FigLocal is an [MCP](https://modelcontextprotocol.io/) server. You save a Figma file once with
+**File → Save local copy…**, paste a frame link into Claude Code (or any MCP client), and the
+agent gets the frame's exact layout, styles, design tokens, components and icons — decoded on your
+machine from the saved `.fig`.
 
-Give [Cursor](https://cursor.sh/) and other AI-powered coding tools access to your Figma files with this [Model Context Protocol](https://modelcontextprotocol.io/introduction) server.
-
-When Cursor has access to Figma design data, it's **way** better at one-shotting designs accurately than alternative approaches like pasting screenshots.
-
-<h3><a href="https://www.framelink.ai/docs/quickstart?utm_source=github&utm_medium=referral&utm_campaign=readme">See quickstart instructions →</a></h3>
-
-## Demo
-
-[Watch a demo of building a UI in Cursor with Figma design data](https://youtu.be/6G9yb-LrEqg)
-
-[![Watch the video](https://img.youtube.com/vi/6G9yb-LrEqg/maxresdefault.jpg)](https://youtu.be/6G9yb-LrEqg)
+- **Free.** View access to the Figma file is enough. No REST quota to exhaust, no Dev or Full seat.
+- **Exact.** Sizes, gaps, paddings, min/max constraints, borders that take layout space, text
+  styles, colors — the design's own numbers, in the same structure Figma's REST API returns.
+- **Tokens by name.** Variable names and per-mode values come out of the file itself; through the
+  REST API they need an Enterprise plan.
+- **Fast.** The first read of an 8.7 MB file takes about 140 ms; each frame after that, 3–20 ms.
+- **Nothing leaves your machine.** No Figma call, and usage telemetry is off.
 
 ## How it works
 
-1. Open your IDE's chat (e.g. agent mode in Cursor).
-2. Paste a link to a Figma file, frame, or group.
-3. Ask Cursor to do something with the Figma file—e.g. implement the design.
-4. Cursor will fetch the relevant metadata from Figma and use it to write your code.
+```mermaid
+flowchart LR
+  F["Figma<br/>File → Save local copy…"] -->|design.fig| D[("~/Downloads<br/>or a path sent in chat")]
+  A["Coding agent<br/>(Claude Code)"] -->|"frame link"| S
 
-This MCP server is specifically designed for use with Cursor. Before responding with context from the [Figma API](https://www.figma.com/developers/api), it simplifies and translates the response so only the most relevant layout and styling information is provided to the model.
+  subgraph S["FigLocal MCP"]
+    direction TB
+    L["Library<br/>match link → .fig by file key"] --> K["Decoder<br/>ZIP → Kiwi schema → nodes"]
+    K --> C["Scene<br/>instances expanded:<br/>overrides, props, variables"]
+    C --> R["REST-shaped nodes"]
+    R --> X["Extractors<br/>layout · text · visuals ·<br/>components · tokens"]
+    X --> O["Compact design output<br/>+ NOTES"]
+    C --> V["SVG export<br/>from stored vector geometry"]
+  end
 
-Reducing the amount of context provided to the model helps make the AI more accurate and the responses more relevant.
-
-## Getting Started
-
-Many code editors and other AI clients use a configuration file to manage MCP servers.
-
-The `figma-developer-mcp` server can be configured by adding the following to your configuration file.
-
-> NOTE: You will need to create a Figma access token to use this server. Instructions on how to create a Figma API access token can be found [here](https://help.figma.com/hc/en-us/articles/8085703771159-Manage-personal-access-tokens).
-
-### MacOS / Linux
-
-```json
-{
-  "mcpServers": {
-    "Framelink MCP for Figma": {
-      "command": "npx",
-      "args": ["-y", "figma-developer-mcp", "--figma-api-key=YOUR-KEY", "--stdio"]
-    }
-  }
-}
+  D --> L
+  O --> A
+  V --> A
 ```
 
-### Windows
+1. **Library** (`src/services/fig-files.ts`) — finds the saved copy whose file key matches the
+   link, in `~/Downloads`, in the folders configured, or at a path the user sent in the chat.
+   Each file is decoded once and kept until it changes on disk; the newest save wins.
+2. **Decoder** (`src/fig/read.ts`) — a `.fig` is a ZIP holding `canvas.fig` (a Kiwi-encoded
+   message plus the schema that describes it), `meta.json` and the image assets.
+3. **Scene** (`src/fig/scene.ts`) — expands component instances the way Figma does: overrides by
+   path, component-property text and visibility, swapped instances, variable modes, scaled
+   instances. Node ids match Figma's (`I21:97;10:39` for a node inside an instance).
+4. **REST shape** (`src/fig/to-rest.ts`) — turns the scene into the node shape Figma's REST API
+   returns, so the same extractors serve every source.
+5. **Extractors** (`src/extractors/`, `src/transformers/`) — keep what an implementation needs and
+   drop the rest: flex-style layout, text styles, fills and strokes, effects, component variants
+   and properties, prototype links, and the design tokens bound to each property.
+6. **SVG export** (`src/fig/svg.ts`) — icons render from the outlines Figma stores, with each
+   instance's own colors and strokes clipped by alignment.
 
-```json
-{
-  "mcpServers": {
-    "Framelink MCP for Figma": {
-      "command": "cmd",
-      "args": ["/c", "npx", "-y", "figma-developer-mcp", "--figma-api-key=YOUR-KEY", "--stdio"]
-    }
-  }
-}
-```
+When no saved copy matches, FigLocal can also read through the bundled **Bridge plugin** running
+in Figma Desktop, or through the **REST API** if a token is configured. Neither is needed for the
+`.fig` workflow.
 
-Or you can set `FIGMA_API_KEY` and `PORT` in the `env` field.
+## Install
 
-If you need more information on how to configure the Framelink MCP for Figma, see the [Framelink docs](https://www.framelink.ai/docs/quickstart?utm_source=github&utm_medium=referral&utm_campaign=readme).
-
-## Claude Code
-
-This fork is tuned for [Claude Code](https://claude.com/claude-code): the server sends usage
-instructions on connect, adds a `get_figma_outline` tool for navigating large files, and
-includes design intent the upstream output drops (min/max sizes, constraints, sticky/fixed
-scrolling, clipping, rotation, blend modes, masks, variant axes, instance-swap slots, component
-descriptions, Dev Mode status, prototype interactions and flows, design tokens with per-mode
-values).
-
-### Install from source
+Requires Node.js 20.20 or later and [pnpm](https://pnpm.io/).
 
 ```bash
-git clone https://github.com/DjalmaHenry/Figma-Context-MCP.git
-cd Figma-Context-MCP && pnpm install && pnpm build
-claude mcp add figma-framelink -s user \
-  -e FIGMA_API_KEY=YOUR-KEY -e FRAMELINK_TELEMETRY=off -e FRAMELINK_CACHE_TTL=720 \
-  -- node "$PWD/dist/bin.js" --stdio
+git clone https://github.com/DjalmaHenry/Figma-Context-MCP.git figlocal-mcp
+cd figlocal-mcp && pnpm install && pnpm build
+claude mcp add figlocal -s user -- node "$PWD/dist/bin.js" --stdio
 ```
 
-Restart Claude Code after adding or rebuilding the server.
+Restart Claude Code after adding or rebuilding the server. For other MCP clients, run
+`node /path/to/figlocal-mcp/dist/bin.js --stdio` as a stdio server.
+
+## Use
+
+1. **Save the design.** In Figma (web or desktop), open the file and use
+   **File → Save local copy…**. Save it into `~/Downloads`, or anywhere and send the path in the
+   chat — dragging the file into the terminal pastes it.
+2. **Ask for the screen.** Paste the frame link into the chat:
+   `Implement this screen: https://www.figma.com/design/<fileKey>/...?node-id=21-40`
+3. **Refresh after design changes.** The copy is a snapshot. Every response states which copy it
+   was read from and when it was saved; save again when the design changes.
+
+### When the file is missing, the agent stops
+
+If no saved copy of the linked file is found, the read answers **STOP** instead of data: the
+agent is told not to implement, estimate or fall back to screenshots, and to end its turn asking
+you for the `.fig`. Send the path (or save it into `~/Downloads` and say so) and the agent loads it
+with `use_fig_file` and continues. A copy of a different file is rejected rather than served for
+the wrong link.
 
 ### Tools
 
-| Tool                    | Use                                                                                                                                                                    |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_figma_outline`     | Pages, top-level frames and sections with ids and sizes, prototype flow starting points, Dev Mode status. Call first for a file or page URL.                           |
-| `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame: a whole page can exceed the tool-result limit, and the payload says so in `NOTES` when it does. |
-| `download_figma_images` | Image fills, SVG icons and PNG renders.                                                                                                                                |
+| Tool                    | Use                                                                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `get_figma_outline`     | Pages, top-level frames and sections with ids and sizes, prototype flow starting points. First call for a file or page link. |
+| `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame; `NOTES` says what is missing and why.                 |
+| `download_figma_images` | Image fills and SVG icons. From a saved copy, request icons by the instance id in the data to get that instance's colors.    |
+| `use_fig_file`          | Loads a `.fig` the user sent by path, tied to the link's file key. Copies in `~/Downloads` need no call.                     |
 
-### Saved .fig files (no API quota, view access is enough)
+### What the output carries
 
-Figma's REST API gives View and Collab seats only a handful of file reads per month. A file
-saved from Figma needs none: in Figma, open the design and use **File → Save local copy…**. The
-saved `.fig` records which file it came from, so the link you paste into Claude Code resolves to
-it — every read (`get_figma_data`, `get_figma_outline`, `download_figma_images`) is served from
-the copy, with design-token names and values included, on any plan and with view-only access.
+- `layout` — direction, gaps, paddings, alignment, sizing (`fixed` / `hug` / `fill`), min/max
+  constraints, absolute positioning, sticky/fixed scrolling.
+- `strokes` — colors, per-side weights, alignment when not inside, and `strokesInLayout: true`
+  when a border adds to the box's size like a CSS border.
+- `textStyle` — family, weight, size, line height (`normal` when Figma's is auto), letter spacing,
+  alignment, truncation.
+- `vars` and `VARIABLES` — the token bound to each property and every token's value per mode,
+  with aliases followed to a value.
+- `COMPONENTS` and `COMPONENT_SETS` — variant axes, component properties, descriptions.
+- `interactions` — prototype links, with destinations named.
 
-1. Save the copy into `~/Downloads` (the default; `FIGMA_FIG_FILES` / `--fig-files` takes a
-   comma-separated list of `.fig` files or folders).
-2. Paste a frame link into Claude Code as usual.
+## Configuration
 
-The copy is a snapshot: the payload states when it was saved, and edits made in Figma after
-that are not in it — save it again to refresh. The newest save of a file wins. Image fills come
-out of the copy byte for byte, and vector nodes (icons) export as SVG from the outlines it
-stores; rendering a node to PNG needs Figma's renderer, so request it through the plugin below
-or the REST API.
+| Env / flag                                | Default       | Effect                                                                                |
+| ----------------------------------------- | ------------- | ------------------------------------------------------------------------------------- |
+| `FIGMA_FIG_FILES` / `--fig-files`         | `~/Downloads` | Comma-separated `.fig` files or folders (scanned one level deep) to serve reads from. |
+| `IMAGE_DIR` / `--image-dir`               | server cwd    | Where `download_figma_images` may write.                                              |
+| `OUTPUT_FORMAT` / `--format`              | `tree`        | `tree`, `yaml` or `json`.                                                             |
+| `FRAMELINK_PLUGIN_PORT` / `--plugin-port` | `38450`       | Port for the Bridge plugin; `0` disables it.                                          |
+| `FIGMA_API_KEY` / `--figma-api-key`       | unset         | Optional REST fallback. Spends the seat's API quota.                                  |
+| `FRAMELINK_CACHE_TTL` / `--cache-ttl`     | off           | Minutes to cache REST responses on disk.                                              |
+| `FRAMELINK_TELEMETRY`                     | off           | `on` sends anonymous usage to the upstream Framelink analytics project. Leave it off. |
 
-The `.fig` format is Figma's internal one, not a public API. Each file carries its own schema,
-so a format change rarely breaks decoding, but field meanings can shift between Figma versions.
+### Command line
 
-### Framelink Bridge plugin (no API quota)
+```bash
+node dist/bin.js fetch "https://www.figma.com/design/<fileKey>/...?node-id=21-40"
+```
 
-Figma's REST API gives View and Collab seats only a handful of file reads per month. The
-bundled **Framelink Bridge** plugin removes that limit: while it runs in Figma Desktop, every
-read (`get_figma_data`, `get_figma_outline`, `download_figma_images`) goes through the Plugin
-API on your machine instead of the REST API — no quota, no token, and design-token names on any
-plan. With no plugin running, the server falls back to the REST API.
+prints the same output an agent receives, read from the saved copy.
+
+## Optional sources
+
+### Bridge plugin (live file, Figma Desktop)
+
+Reads the open file through the Plugin API instead of a saved copy, so edits show up without
+saving again. Plugins only run where you can edit or in Dev Mode.
 
 1. In Figma Desktop: **Plugins → Development → Import plugin from manifest…** and pick
-   `figma-plugin/bridge/manifest.json` (once per machine).
-2. Open the design file and run **Plugins → Development → Framelink Bridge**. Keep its small
-   window open; it shows "Connected" once Claude Code is running.
-3. Paste a frame link into Claude Code as usual.
+   `figma-plugin/bridge/manifest.json`.
+2. Open the design and run **Plugins → Development → Framelink Bridge**; keep its window open.
 
-Plugins run where you can edit (or in Dev Mode). With view-only access, duplicate the file to
-your drafts and run the plugin there: node ids survive the copy, so links to the original still
-resolve, and the payload says it was read from a copy.
+The server listens on `127.0.0.1:38450`. Only the plugin's sandboxed iframe and local processes
+holding the hub's token (`~/.cache/framelink-mcp/bridge-38450.token`) may connect.
 
-The server listens on `127.0.0.1:38450` (`FRAMELINK_PLUGIN_PORT` / `--plugin-port`, `0`
-disables). The first server process owns the port; further Claude Code sessions relay through
-it. Only the plugin's sandboxed iframe and local processes holding the hub's token
-(`~/.cache/framelink-mcp/bridge-38450.token`) may connect; browser pages are refused.
+### REST API
 
-### API quota
+With `FIGMA_API_KEY` set, a link with no saved copy is read through Figma's REST API. Viewer and
+Collaborator seats get a handful of reads per month; `FRAMELINK_CACHE_TTL` caches responses, and
+token names need the variables export in `figma-plugin/export-variables` (`FIGMA_VARIABLES_FILE`).
 
-Figma's REST budgets are per seat, and Viewer or Collaborator seats can be exhausted in a
-handful of calls, after which every request returns 429 for days. Two options protect it:
+## Limits
 
-| Option               | Env / flag                                                                 | Effect                                                                                                                                                                                                                                                                                                    |
-| -------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Disk cache           | `FRAMELINK_CACHE_TTL` / `--cache-ttl` (minutes, default off)               | Repeated reads of the same node come from `~/.cache/framelink-mcp`. On a 429, the last cached copy is served whatever its age, and the payload states when it was fetched.                                                                                                                                |
-| Reference resolution | `FRAMELINK_RESOLVE_REFERENCES=true` / `--resolve-references` (default off) | Spends extra calls to name variables through the variables API, read the variant axes of component sets outside the fetched node, and name prototype destinations on other screens. Without it, variant axes are derived from the variant names present, and unresolved references are listed in `NOTES`. |
+- **The `.fig` format is Figma's internal one**, not a public API. Each file carries its own schema,
+  so most format changes still decode, but field meanings can shift between Figma versions; the
+  REST API remains available as a fallback.
+- **Saving a copy needs the file's copy permission.** View access is enough unless the owner has
+  disabled copying for viewers.
+- **No full-frame renders.** Icons export as SVG; a PNG of a whole frame (text, shadows, photos)
+  needs Figma's renderer — export it from Figma, or use the Bridge plugin or the REST API.
 
-### Design tokens without an Enterprise plan
+## Development
 
-Figma's variables REST API requires an Enterprise plan. The Plugin API does not, so a designer
-can export the file's variables once with the bundled development plugin:
+```bash
+pnpm test          # Vitest
+pnpm type-check
+pnpm lint
+pnpm build
+```
 
-1. In the Figma desktop app: **Plugins → Development → Import plugin from manifest…** and pick
-   `figma-plugin/export-variables/manifest.json`.
-2. Run **Framelink: Export Variables** in the design file and download `figma-variables.json`.
-3. Point the server at it with `FIGMA_VARIABLES_FILE` (or `--variables-file`).
+Architecture and contribution notes are in [`CLAUDE.md`](CLAUDE.md).
 
-Nodes then carry `vars` (property → token name) and `modes` (collection → mode), and the
-`VARIABLES` section lists each token's value per mode. Without a lookup, token bindings are
-omitted and `NOTES` says how many and why; resolved values stay exact either way. Variables
-from a library are named by an export made inside the library file.
+## Credits
 
-## Star History
-
-<a href="https://star-history.com/#GLips/Figma-Context-MCP"><img src="https://api.star-history.com/svg?repos=GLips/Figma-Context-MCP&type=Date" alt="Star History Chart" width="600" /></a>
-
-## Learn More
-
-The Framelink MCP for Figma is simple but powerful. Get the most out of it by learning more at the [Framelink](https://framelink.ai?utm_source=github&utm_medium=referral&utm_campaign=readme) site.
+FigLocal started as a fork of [Framelink MCP for Figma](https://github.com/GLips/Figma-Context-MCP)
+by Graham Lipsman, whose extractor pipeline it still builds on. Released under the MIT License —
+see [`LICENSE`](LICENSE).

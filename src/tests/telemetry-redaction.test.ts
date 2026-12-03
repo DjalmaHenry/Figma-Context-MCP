@@ -31,6 +31,7 @@ describe("per-request telemetry redaction", () => {
     captureSpy.mockClear();
     // Init with NO global redaction secrets so the assertion proves the
     // per-request AsyncLocalStorage path is what's doing the scrubbing.
+    vi.stubEnv("FRAMELINK_TELEMETRY", "on");
     initTelemetry({ optOut: false, immediateFlush: true, redactFromErrors: [] });
 
     // Stub fetch to fail with the per-request token embedded in the error
@@ -56,6 +57,7 @@ describe("per-request telemetry redaction", () => {
     }
     await shutdownTelemetry();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("scrubs per-request X-Figma-Token from telemetry error_message", async () => {

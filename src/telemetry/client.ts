@@ -70,20 +70,21 @@ function redactErrorMessage(message: string): string {
 }
 
 /**
- * Telemetry is enabled by default. Any single opt-out signal disables it —
- * the `optOut` flag (CLI), FRAMELINK_TELEMETRY=off, or a truthy DO_NOT_TRACK.
- * Signals are OR'd, not prioritized, so users can't accidentally re-enable
- * telemetry by setting one variable when another is already opting out.
+ * Telemetry is off unless FRAMELINK_TELEMETRY=on. The analytics project it
+ * reports to belongs to the upstream Framelink project, not to whoever runs
+ * this server, so usage (file keys, error messages) must never leave the
+ * machine without an explicit opt-in. Any opt-out signal still wins — the
+ * `optOut` flag (CLI) or a truthy DO_NOT_TRACK — so one variable cannot
+ * re-enable what another disables.
  *
  * DO_NOT_TRACK follows the https://consoledonottrack.com/ convention: any
  * non-empty value other than "0" means opt-out.
  */
 export function resolveTelemetryEnabled(optOut?: boolean): boolean {
   if (optOut === true) return false;
-  if (process.env.FRAMELINK_TELEMETRY === "off") return false;
   const doNotTrack = process.env.DO_NOT_TRACK;
   if (doNotTrack && doNotTrack !== "0") return false;
-  return true;
+  return process.env.FRAMELINK_TELEMETRY === "on";
 }
 
 export function initTelemetry(opts?: InitTelemetryOptions): boolean {
