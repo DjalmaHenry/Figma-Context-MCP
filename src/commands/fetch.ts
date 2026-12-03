@@ -8,6 +8,7 @@ import {
   UsageError,
 } from "~/config.js";
 import { FigmaService } from "~/services/figma.js";
+import { closeSharedBridges } from "~/services/plugin-bridge.js";
 import { parseFigmaUrl } from "~/utils/figma-url.js";
 import { authMode, initTelemetry, captureGetFigmaDataCall, shutdown } from "~/telemetry/index.js";
 import { getFigmaData } from "~/services/get-figma-data.js";
@@ -105,7 +106,8 @@ async function run(
   // The fetch CLI has no per-request credential channel (unlike HTTP mode).
   // Fail fast so the user gets an actionable error instead of an HTTP-shaped
   // one from `getAuthHeaders`.
-  requireGlobalCredentials(auth);
+  const figmaOptions = resolveFigmaServiceOptions({}).options;
+  if (!figmaOptions.pluginPort && !figmaOptions.figFiles?.length) requireGlobalCredentials(auth);
 
   // Initialize telemetry only after input validation succeeds, so every
   // captured event corresponds to an actual fetch attempt (not a usage error).
@@ -123,14 +125,19 @@ async function run(
   const outputFormat: OutputFormat =
     parseOutputFormat(flags.format, "--format") ?? (flags.json ? "json" : "yaml");
 
-  const result = await getFigmaData(
-    new FigmaService(auth, resolveFigmaServiceOptions({}).options),
-    { fileKey, nodeId, depth: flags.depth },
-    outputFormat,
-    {
-      onComplete: (outcome) =>
-        captureGetFigmaDataCall(outcome, { transport: "cli", authMode: mode }),
-    },
-  );
-  console.log(result.formatted);
+  try {
+    const result = await getFigmaData(
+      new FigmaService(auth, figmaOptions),
+      { fileKey, nodeId, depth: flags.depth },
+      outputFormat,
+      {
+        onComplete: (outcome) =>
+          captureGetFigmaDataCall(outcome, { transport: "cli", authMode: mode }),
+      },
+    );
+    console.log(result.formatted);
+  } finally {
+    // A listening bridge would keep the CLI process alive after the fetch.
+    await closeSharedBridges();
+  }
 }

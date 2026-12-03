@@ -38,7 +38,8 @@ const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
 6. componentId points into COMPONENTS; COMPONENT_SETS hold variant axes (propertyDefinitions with type variant and options) — model them as component props.
 7. template=EL-… nodes share the body in ELEMENTS; GLOBAL_VARS holds styles used 2+ times.
 8. Read NOTES first: they say what data is missing and why.
-9. For images and icons, call download_figma_images with the imageRef / node ids from the data. Compare your result against a PNG render of the frame when possible.`;
+9. For images and icons, call download_figma_images with the imageRef / node ids from the data. Compare your result against a PNG render of the frame when possible.
+10. Design reads are served from a local copy when one exists: a .fig file saved from Figma, or the Framelink Bridge plugin running in Figma Desktop. If a call fails for lack of one, ask the user to open the file in Figma and use File → Save local copy… (into ~/Downloads unless FIGMA_FIG_FILES says otherwise), then retry. Local reads use no Figma API quota. A NOTE says when data came from a saved copy; if the user mentions recent design edits, ask them to save the copy again.`;
 
 type ServerTransport = Extract<Transport, "stdio" | "http">;
 

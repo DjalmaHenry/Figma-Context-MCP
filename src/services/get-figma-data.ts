@@ -110,9 +110,12 @@ export async function getFigmaData(
     let simplifiedDesign;
     const simplifyStart = Date.now();
     try {
-      // Cached per file. Costs an API call only with resolveReferences on;
-      // otherwise it reads FIGMA_VARIABLES_FILE or returns why names are missing.
-      const variables = await figmaService.getVariableLookup(fileKey);
+      // A local read carries the definitions of the variables it binds. Otherwise
+      // cached per file: an API call only with resolveReferences on, else
+      // FIGMA_VARIABLES_FILE or the reason names are missing.
+      const variables = rawResult.variables
+        ? { lookup: rawResult.variables, problems: [] }
+        : await figmaService.getVariableLookup(fileKey);
       simplifiedDesign = await simplifyRawFigmaObject(rawApiResponse, allExtractors, {
         maxDepth: depth,
         afterChildren: collapseSvgContainers,
@@ -126,7 +129,23 @@ export async function getFigmaData(
     }
     const simplifyMs = Date.now() - simplifyStart;
 
-    await resolveDesignReferences(figmaService, fileKey, simplifiedDesign);
+    // Locally, references cost no quota, so they are always resolved.
+    const origin = rawResult.origin;
+    const resolve = figmaService.resolveReferences || !!origin;
+    await resolveDesignReferences(figmaService, fileKey, simplifiedDesign, resolve);
+    if (origin?.kind === "plugin" && !origin.exact) {
+      simplifiedDesign.notes = [
+        `Read from the file open in Figma (${JSON.stringify(origin.fileName)}), whose key differs from ${fileKey} — likely a copy. Node ids matched; confirm it is the intended design.`,
+        ...(simplifiedDesign.notes ?? []),
+      ];
+    }
+    if (origin?.kind === "fig") {
+      const saved = origin.savedAt ? ` saved ${origin.savedAt}` : "";
+      simplifiedDesign.notes = [
+        `Read from a local copy of the file (${origin.path},${saved}). Edits made in Figma after it was saved are not in it; save a new copy (File → Save local copy…) to refresh.`,
+        ...(simplifiedDesign.notes ?? []),
+      ];
+    }
     if (rawResult.cachedAt) {
       const fetched = new Date(rawResult.cachedAt).toISOString();
       simplifiedDesign.notes = [
@@ -213,6 +232,7 @@ async function resolveDesignReferences(
   figmaService: FigmaService,
   fileKey: string,
   design: SimplifiedDesign,
+  resolveReferences: boolean,
 ): Promise<void> {
   const bodies = [...designBodies(design)];
   const notes: string[] = [];
@@ -231,7 +251,7 @@ async function resolveDesignReferences(
     (set) => !set.propertyDefinitions,
   );
 
-  const referenced = figmaService.resolveReferences
+  const referenced = resolveReferences
     ? [...missingDestinations, ...undefinedSets.map(({ id }) => id)]
     : [];
 
@@ -250,7 +270,7 @@ async function resolveDesignReferences(
     }
   }
 
-  if (missingDestinations.size && !figmaService.resolveReferences) {
+  if (missingDestinations.size && !resolveReferences) {
     notes.push(
       `${missingDestinations.size} prototype destinations are outside this node and unnamed ` +
         `(FRAMELINK_RESOLVE_REFERENCES is off to save API quota); get_figma_outline lists the file's screens by id.`,

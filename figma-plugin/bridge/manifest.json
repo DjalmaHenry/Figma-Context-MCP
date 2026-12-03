@@ -1,0 +1,16 @@
+{
+  "name": "Framelink Bridge",
+  "id": "framelink-bridge",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma", "dev"],
+  "capabilities": ["inspect"],
+  "documentAccess": "dynamic-page",
+  "enablePrivatePluginApi": true,
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "devAllowedDomains": ["ws://127.0.0.1:38450", "ws://localhost:38450"],
+    "reasoning": "Talks only to the Framelink MCP server running on this computer."
+  }
+}

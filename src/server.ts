@@ -29,7 +29,9 @@ export async function startServer(config: ServerConfig): Promise<void> {
   // without something resolved at startup. Fail fast BEFORE any side effects
   // (proxy install, telemetry init) — preserves the pre-PR behavior where
   // resolveAuth() exited early during config resolution.
-  if (config.isStdioMode) {
+  // With a local source on (the plugin bridge, or .fig files saved from Figma)
+  // a token is optional: the REST API is only the fallback.
+  if (config.isStdioMode && !config.figma.pluginPort && !config.figma.figFiles?.length) {
     requireGlobalCredentials(config.auth);
   }
 

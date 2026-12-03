@@ -115,6 +115,50 @@ Restart Claude Code after adding or rebuilding the server.
 | `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame: a whole page can exceed the tool-result limit, and the payload says so in `NOTES` when it does. |
 | `download_figma_images` | Image fills, SVG icons and PNG renders.                                                                                                                                |
 
+### Saved .fig files (no API quota, view access is enough)
+
+Figma's REST API gives View and Collab seats only a handful of file reads per month. A file
+saved from Figma needs none: in Figma, open the design and use **File → Save local copy…**. The
+saved `.fig` records which file it came from, so the link you paste into Claude Code resolves to
+it — every read (`get_figma_data`, `get_figma_outline`, `download_figma_images`) is served from
+the copy, with design-token names and values included, on any plan and with view-only access.
+
+1. Save the copy into `~/Downloads` (the default; `FIGMA_FIG_FILES` / `--fig-files` takes a
+   comma-separated list of `.fig` files or folders).
+2. Paste a frame link into Claude Code as usual.
+
+The copy is a snapshot: the payload states when it was saved, and edits made in Figma after
+that are not in it — save it again to refresh. The newest save of a file wins. Image fills come
+out of the copy byte for byte, and vector nodes (icons) export as SVG from the outlines it
+stores; rendering a node to PNG needs Figma's renderer, so request it through the plugin below
+or the REST API.
+
+The `.fig` format is Figma's internal one, not a public API. Each file carries its own schema,
+so a format change rarely breaks decoding, but field meanings can shift between Figma versions.
+
+### Framelink Bridge plugin (no API quota)
+
+Figma's REST API gives View and Collab seats only a handful of file reads per month. The
+bundled **Framelink Bridge** plugin removes that limit: while it runs in Figma Desktop, every
+read (`get_figma_data`, `get_figma_outline`, `download_figma_images`) goes through the Plugin
+API on your machine instead of the REST API — no quota, no token, and design-token names on any
+plan. With no plugin running, the server falls back to the REST API.
+
+1. In Figma Desktop: **Plugins → Development → Import plugin from manifest…** and pick
+   `figma-plugin/bridge/manifest.json` (once per machine).
+2. Open the design file and run **Plugins → Development → Framelink Bridge**. Keep its small
+   window open; it shows "Connected" once Claude Code is running.
+3. Paste a frame link into Claude Code as usual.
+
+Plugins run where you can edit (or in Dev Mode). With view-only access, duplicate the file to
+your drafts and run the plugin there: node ids survive the copy, so links to the original still
+resolve, and the payload says it was read from a copy.
+
+The server listens on `127.0.0.1:38450` (`FRAMELINK_PLUGIN_PORT` / `--plugin-port`, `0`
+disables). The first server process owns the port; further Claude Code sessions relay through
+it. Only the plugin's sandboxed iframe and local processes holding the hub's token
+(`~/.cache/framelink-mcp/bridge-38450.token`) may connect; browser pages are refused.
+
 ### API quota
 
 Figma's REST budgets are per seat, and Viewer or Collaborator seats can be exhausted in a

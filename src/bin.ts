@@ -61,6 +61,16 @@ const argv = cli({
       description:
         "Cache design responses on disk (~/.cache/framelink-mcp) for this many minutes; on a 429 rate limit, serve the cached copy regardless of age. Default 0 (off).",
     },
+    pluginPort: {
+      type: Number,
+      description:
+        "Local port for the Framelink Bridge Figma plugin (figma-plugin/bridge). While it runs in Figma Desktop, design reads go through it: no REST quota or token needed. Default 38450; 0 disables.",
+    },
+    figFiles: {
+      type: String,
+      description:
+        "Comma-separated .fig files or folders to serve design reads from (File → Save local copy… in Figma). A saved copy matching the requested file key is used instead of the REST API. Default ~/Downloads.",
+    },
     proxy: {
       type: String,
       description:

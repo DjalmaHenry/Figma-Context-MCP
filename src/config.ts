@@ -1,6 +1,8 @@
 import { config as loadEnv } from "dotenv";
-import { resolve as resolvePath } from "path";
+import { homedir } from "os";
+import { join, resolve as resolvePath } from "path";
 import type { FigmaAuthOptions, FigmaServiceOptions } from "./services/figma.js";
+import { DEFAULT_PLUGIN_PORT } from "./services/plugin-bridge.js";
 import { resolveTelemetryEnabled } from "./telemetry/index.js";
 import { VALID_OUTPUT_FORMATS, isOutputFormat, type OutputFormat } from "./utils/serialize.js";
 
@@ -24,6 +26,8 @@ export interface ServerFlags {
   variablesFile?: string;
   resolveReferences?: boolean;
   cacheTtl?: number;
+  pluginPort?: number;
+  figFiles?: string;
   proxy?: string;
   stdio?: boolean;
   noTelemetry?: boolean;
@@ -149,6 +153,8 @@ export function resolveFigmaServiceOptions(flags: {
   variablesFile?: string;
   resolveReferences?: boolean;
   cacheTtl?: number;
+  pluginPort?: number;
+  figFiles?: string;
 }): { options: FigmaServiceOptions; sources: Record<string, Source> } {
   const envVariablesFile = envStr("FIGMA_VARIABLES_FILE");
   const variablesFile = resolve(
@@ -162,16 +168,31 @@ export function resolveFigmaServiceOptions(flags: {
     false,
   );
   const cacheTtlMinutes = resolve(flags.cacheTtl, envInt("FRAMELINK_CACHE_TTL"), 0);
+  const pluginPort = resolve(
+    flags.pluginPort,
+    envInt("FRAMELINK_PLUGIN_PORT"),
+    DEFAULT_PLUGIN_PORT,
+  );
+  // Where Figma's "Save local copy…" lands unless the user picks elsewhere.
+  const figFiles = resolve(flags.figFiles, envStr("FIGMA_FIG_FILES"), join(homedir(), "Downloads"));
   return {
     options: {
       variablesFile: variablesFile.value,
       resolveReferences: resolveReferences.value,
       cacheTtlMinutes: cacheTtlMinutes.value,
+      pluginPort: pluginPort.value,
+      figFiles: figFiles.value
+        .split(",")
+        .map((location) => location.trim())
+        .filter(Boolean)
+        .map((location) => resolvePath(location.replace(/^~(?=$|\/)/, homedir()))),
     },
     sources: {
       variablesFile: variablesFile.source,
       resolveReferences: resolveReferences.source,
       cacheTtlMinutes: cacheTtlMinutes.source,
+      pluginPort: pluginPort.source,
+      figFiles: figFiles.source,
     },
   };
 }
@@ -238,6 +259,8 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
     variablesFile: figma.sources.variablesFile,
     resolveReferences: figma.sources.resolveReferences,
     cacheTtl: figma.sources.cacheTtlMinutes,
+    pluginPort: figma.sources.pluginPort,
+    figFiles: figma.sources.figFiles,
     telemetry: telemetrySource,
   };
 
@@ -273,6 +296,12 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
     );
     console.log(
       `- FRAMELINK_CACHE_TTL: ${figma.options.cacheTtlMinutes || "off"} (source: ${configSources.cacheTtl})`,
+    );
+    console.log(
+      `- FRAMELINK_PLUGIN_PORT: ${figma.options.pluginPort || "off"} (source: ${configSources.pluginPort})`,
+    );
+    console.log(
+      `- FIGMA_FIG_FILES: ${figma.options.figFiles?.join(", ") || "off"} (source: ${configSources.figFiles})`,
     );
     const telemetryEnabled = resolveTelemetryEnabled(noTelemetry);
     console.log(

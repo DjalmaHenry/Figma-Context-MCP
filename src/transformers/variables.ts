@@ -165,7 +165,12 @@ export function collectVariableBindings(node: FigmaDocumentNode): VariableBindin
   collapseSides(
     out,
     "strokeWeight",
-    STROKE_SIDES.map((side) => aliasId(strokeWeights?.[side])),
+    // The REST API keys these BORDER_TOP_WEIGHT…; older payloads used top….
+    STROKE_SIDES.map(
+      (side) =>
+        aliasId(strokeWeights?.[`BORDER_${side.toUpperCase()}_WEIGHT`]) ??
+        aliasId(strokeWeights?.[side]),
+    ),
     STROKE_SIDES.map((side) => `strokeWeight-${side}`),
   );
 
@@ -286,6 +291,21 @@ export function applyVariableNames(
   const seen = new Set<Record<string, string>>();
   const owners = new Map<string, string>();
   let dropped = 0;
+  // A token that aliases another is listed with the target's name, so the
+  // target is listed too, transitively: without it a semantic token such as
+  // `{neutral/50}` names a value the reader cannot find, and the model falls
+  // back to copying resolved hex values with no token behind them.
+  const define = (id: string, name: string) => {
+    if (name in definitions) return;
+    const def = describeVariable(id, lookup!);
+    if (!def) return;
+    definitions[name] = def;
+    for (const value of Object.values(lookup!.variables[id].valuesByMode ?? {})) {
+      const target = aliasId(value);
+      const targetName = target && lookup!.variables[target]?.name;
+      if (targetName) define(target, targetName);
+    }
+  };
   for (const holder of holders) {
     if (holder.vars && !seen.has(holder.vars)) {
       for (const [prop, id] of Object.entries(holder.vars)) {
@@ -297,10 +317,7 @@ export function applyVariableNames(
         }
         const name = displayName(found.id, lookup, owners);
         holder.vars[prop] = name;
-        if (!(name in definitions)) {
-          const def = describeVariable(found.id, lookup);
-          if (def) definitions[name] = def;
-        }
+        define(found.id, name);
       }
       seen.add(holder.vars);
       if (Object.keys(holder.vars).length === 0) delete holder.vars;

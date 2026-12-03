@@ -17,6 +17,8 @@ import { getErrorMeta } from "~/utils/error-meta.js";
 import { buildForbiddenMessage, buildRateLimitMessage } from "./errors/index.js";
 import { parseVariableLookup, type VariableLookup } from "~/transformers/variables.js";
 import { ResponseCache } from "./response-cache.js";
+import { PluginBridge } from "./plugin-bridge.js";
+import { FigFileLibrary, type FigFileMatch } from "./fig-files.js";
 
 export type FigmaAuthOptions = {
   figmaApiKey: string;
@@ -41,7 +43,28 @@ export type FigmaServiceOptions = {
   /** Serve repeated design reads from disk for this long. 0/undefined disables the cache. */
   cacheTtlMinutes?: number;
   cacheDir?: string;
+  /**
+   * Local port for the Framelink Bridge plugin. While the plugin runs in Figma
+   * Desktop, design reads go through it instead of the REST API: no quota, no
+   * token, and variable names on any plan. 0/undefined disables the bridge.
+   */
+  pluginPort?: number;
+  /** For tests: a bridge to use instead of the shared one for `pluginPort`. */
+  bridge?: PluginBridge;
+  /**
+   * Where to look for .fig files saved from Figma (files or directories). A
+   * saved copy of the requested file serves design reads with no API call.
+   */
+  figFiles?: string[];
 };
+
+/**
+ * Where a design read came from when it did not come from the REST API: the
+ * Figma Desktop plugin (live) or a .fig file saved from Figma (a snapshot).
+ */
+export type LocalOrigin =
+  | { kind: "plugin"; fileName: string; exact: boolean }
+  | { kind: "fig"; fileName: string; path: string; savedAt?: string };
 
 /** Raw response plus where it came from, so the payload can state its age. */
 export type RawResponse<T> = {
@@ -51,6 +74,10 @@ export type RawResponse<T> = {
   cachedAt?: number;
   /** Served from cache past its TTL because the API answered 429. */
   stale?: boolean;
+  /** Read from the plugin or a saved .fig, not the REST API. */
+  origin?: LocalOrigin;
+  /** Variable definitions that came with a local read. */
+  variables?: VariableLookup;
 };
 
 /**
@@ -84,6 +111,8 @@ export class FigmaService {
   private readonly variableLookups = new Map<string, Promise<VariableLookupResult>>();
   private fileVariables?: Promise<VariableLookup>;
   private readonly cache?: ResponseCache;
+  private readonly bridge?: PluginBridge;
+  private readonly figFiles?: FigFileLibrary;
   readonly resolveReferences: boolean;
 
   constructor(
@@ -93,6 +122,9 @@ export class FigmaService {
       resolveReferences = false,
       cacheTtlMinutes,
       cacheDir = join(homedir(), ".cache", "framelink-mcp"),
+      pluginPort,
+      bridge,
+      figFiles,
     }: FigmaServiceOptions = {},
   ) {
     this.apiKey = figmaApiKey || "";
@@ -103,6 +135,56 @@ export class FigmaService {
     if (cacheTtlMinutes && cacheTtlMinutes > 0) {
       this.cache = new ResponseCache(cacheDir, cacheTtlMinutes * 60_000);
     }
+    this.bridge = bridge ?? (pluginPort ? PluginBridge.shared(pluginPort) : undefined);
+    if (figFiles?.length) this.figFiles = new FigFileLibrary(figFiles);
+  }
+
+  /**
+   * A source that can answer for `fileKey` without the REST API. The plugin
+   * comes first because it reads the live file; a saved .fig is a snapshot.
+   */
+  private async localSource(
+    fileKey: string,
+  ): Promise<{ kind: "plugin"; fileName: string; exact: boolean } | FigFileMatch | undefined> {
+    const plugin = await this.bridge?.findFile(fileKey);
+    if (plugin) return { kind: "plugin", fileName: plugin.fileName, exact: plugin.exact };
+    return this.figFiles?.find(fileKey);
+  }
+
+  /**
+   * A design read from a local source. Its answer has the REST response's
+   * shape plus the definitions of the variables it binds — a local source has
+   * them on any plan — which travel beside the data so the extractors see a
+   * REST payload. Undefined when no local source has the file.
+   */
+  private async localRead<T>(
+    fileKey: string,
+    method: "getNodes" | "getFile",
+    params: { ids?: string[]; depth: number | null },
+  ): Promise<RawResponse<T> | undefined> {
+    const source = await this.localSource(fileKey);
+    if (!source) return undefined;
+
+    let result: T & { variables?: unknown };
+    let origin: LocalOrigin;
+    if ("kind" in source) {
+      ({ result } = await this.bridge!.call<T & { variables?: unknown }>(method, params, fileKey));
+      origin = source;
+    } else {
+      const { document, path } = source;
+      result = (method === "getNodes"
+        ? document.getNodes(params.ids ?? [], params.depth)
+        : document.getFile(params.depth)) as unknown as T & { variables?: unknown };
+      origin = { kind: "fig", fileName: document.fileName, path, savedAt: document.exportedAt };
+    }
+    const { variables, ...data } = result;
+    writeLogs("figma-raw.json", data);
+    return {
+      data: data as T,
+      rawSize: Buffer.byteLength(JSON.stringify(data)),
+      origin,
+      variables: variables ? parseVariableLookup(variables) : undefined,
+    };
   }
 
   /**
@@ -138,7 +220,9 @@ export class FigmaService {
 
     if (!this.apiKey) {
       throw new Error(
-        "Figma API authentication is required. Configure FIGMA_API_KEY or FIGMA_OAUTH_TOKEN on the server, or send X-Figma-Token / Authorization: Bearer on the HTTP request.",
+        this.bridge || this.figFiles
+          ? "No local copy of this file was found. In Figma, open the file and use File → Save local copy…, saving the .fig into a folder listed in FIGMA_FIG_FILES (default: ~/Downloads); or run the Framelink Bridge plugin in Figma Desktop; or configure FIGMA_API_KEY to use the REST API."
+          : "Figma API authentication is required. Configure FIGMA_API_KEY or FIGMA_OAUTH_TOKEN on the server, or send X-Figma-Token / Authorization: Bearer on the HTTP request.",
       );
     }
 
@@ -278,6 +362,12 @@ export class FigmaService {
   ): Promise<ImageProcessingResult[]> {
     if (items.length === 0) return [];
 
+    const source = await this.localSource(fileKey);
+    if (source && "kind" in source) {
+      return this.downloadImagesViaPlugin(fileKey, localPath, items, options);
+    }
+    if (source) return this.downloadImagesFromFig(source, localPath, items);
+
     const resolvedPath = localPath;
     const { pngScale = 2, svgOptions } = options;
     const downloadPromises: Promise<ImageProcessingResult[]>[] = [];
@@ -396,6 +486,92 @@ export class FigmaService {
   }
 
   /**
+   * Images exported by the plugin: node renders through exportAsync and image
+   * fills by hash (imageRef is the fill's image hash). The bytes arrive as
+   * base64 and go through the same post-processing (crop, dimensions) as a
+   * download, by way of a data: URL.
+   */
+  private async downloadImagesViaPlugin(
+    fileKey: string,
+    localPath: string,
+    items: Parameters<FigmaService["downloadImages"]>[2],
+    { pngScale = 2, svgOptions }: { pngScale?: number; svgOptions?: SvgOptions },
+  ): Promise<ImageProcessingResult[]> {
+    const svg = svgOptions ?? { outlineText: true, includeId: false, simplifyStroke: true };
+    const requests = items.map((item, index) => {
+      const isSvg = item.fileName.toLowerCase().endsWith(".svg");
+      const fill = item.gifRef ?? item.imageRef;
+      return fill
+        ? { key: String(index), imageRef: fill }
+        : {
+            key: String(index),
+            nodeId: item.nodeId,
+            format: isSvg ? "SVG" : "PNG",
+            scale: pngScale,
+            svg,
+          };
+    });
+    const { result } = await this.bridge!.call<{
+      images: Record<string, { base64: string; mime: string } | null>;
+    }>("exportImages", { items: requests }, fileKey);
+
+    const downloads = items.map((item, index) => {
+      const image = result.images[String(index)];
+      if (!image) return null;
+      return downloadAndProcessImage(
+        item.fileName,
+        localPath,
+        `data:${image.mime};base64,${image.base64}`,
+        item.needsCropping,
+        item.cropTransform,
+        item.requiresImageDimensions,
+      );
+    });
+    return Promise.all(
+      downloads.filter((promise): promise is Promise<ImageProcessingResult> => promise !== null),
+    );
+  }
+
+  /**
+   * Images from a saved .fig: image fills are in the file byte for byte, and
+   * vector nodes render to SVG from the outlines the file stores. A raster
+   * render of a node needs Figma's renderer, which only the API and the plugin
+   * have — so a PNG request is refused up front with the way out, rather than
+   * skipped and left for the caller to notice.
+   */
+  private async downloadImagesFromFig(
+    { document }: FigFileMatch,
+    localPath: string,
+    items: Parameters<FigmaService["downloadImages"]>[2],
+  ): Promise<ImageProcessingResult[]> {
+    const rasterRenders = items.filter(
+      (item) => !(item.gifRef ?? item.imageRef) && !item.fileName.toLowerCase().endsWith(".svg"),
+    );
+    if (rasterRenders.length) {
+      throw new Error(
+        `A saved .fig can't render nodes to PNG (${rasterRenders.map((i) => i.nodeId).join(", ")}). ` +
+          `Request vector nodes as .svg, use image fills by imageRef, or render through the Framelink Bridge plugin or the REST API.`,
+      );
+    }
+    const downloads = items.map((item) => {
+      const fill = item.gifRef ?? item.imageRef;
+      const image = fill ? document.imageFill(fill) : document.nodeSvg(item.nodeId ?? "");
+      if (!image) return null;
+      return downloadAndProcessImage(
+        item.fileName,
+        localPath,
+        `data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}`,
+        item.needsCropping,
+        item.cropTransform,
+        item.requiresImageDimensions,
+      );
+    });
+    return Promise.all(
+      downloads.filter((promise): promise is Promise<ImageProcessingResult> => promise !== null),
+    );
+  }
+
+  /**
    * Get raw Figma API response for a file (for use with flexible extractors).
    *
    * Returns the parsed body alongside the raw body size in bytes so callers
@@ -404,6 +580,10 @@ export class FigmaService {
   async getRawFile(fileKey: string, depth?: number | null): Promise<RawResponse<GetFileResponse>> {
     const endpoint = `/files/${fileKey}${depth ? `?depth=${depth}` : ""}`;
     Logger.log(`Retrieving raw Figma file: ${fileKey} (depth: ${depth ?? "default"})`);
+    const local = await this.localRead<GetFileResponse>(fileKey, "getFile", {
+      depth: depth ?? null,
+    });
+    if (local) return local;
 
     const result = await this.cachedRequest<GetFileResponse>(endpoint);
     writeLogs("figma-raw.json", result.data);
@@ -426,6 +606,11 @@ export class FigmaService {
     Logger.log(
       `Retrieving raw Figma node: ${nodeId} from ${fileKey} (depth: ${depth ?? "default"})`,
     );
+    const local = await this.localRead<GetFileNodesResponse>(fileKey, "getNodes", {
+      ids: nodeId.split(","),
+      depth: depth ?? null,
+    });
+    if (local) return local;
 
     const result = await this.cachedRequest<GetFileNodesResponse>(endpoint);
     writeLogs("figma-raw.json", result.data);
@@ -518,9 +703,14 @@ export class FigmaService {
   ): Promise<Record<string, FigmaDocumentNode | undefined> | undefined> {
     if (nodeIds.length === 0) return {};
     try {
-      const { data: response } = await this.cachedRequest<GetFileNodesResponse>(
-        `/files/${fileKey}/nodes?ids=${nodeIds.join(",")}&depth=1`,
-      );
+      const { data: response } =
+        (await this.localRead<GetFileNodesResponse>(fileKey, "getNodes", {
+          ids: nodeIds,
+          depth: 1,
+        })) ??
+        (await this.cachedRequest<GetFileNodesResponse>(
+          `/files/${fileKey}/nodes?ids=${nodeIds.join(",")}&depth=1`,
+        ));
       return Object.fromEntries(
         Object.entries(response.nodes).map(([id, entry]) => [id, entry?.document]),
       );

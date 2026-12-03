@@ -109,11 +109,14 @@ function pickNonZeroFlags(
 
 /**
  * Format Figma's line-height fields into a CSS string that preserves the
- * unit the designer actually specified, or omit when the text uses "auto".
+ * unit the designer actually specified.
  *
- *   INTRINSIC_% → undefined (auto — follows the font's intrinsic metrics;
- *                 `lineHeightPx` is just the computed value for whichever
- *                 font the node happens to use, not user intent)
+ *   INTRINSIC_% → "normal" (Figma's auto: the font's own metrics, which is
+ *                 what CSS `normal` computes from the same font. Emitted rather
+ *                 than omitted: absent, a model fills in a guess such as 1.2
+ *                 and every auto text box drifts by a pixel or more.
+ *                 `lineHeightPx` is not used — it is the value for whichever
+ *                 font Figma rendered with, not the designer's intent)
  *   PIXELS      → "24px"  from `lineHeightPx`
  *   FONT_SIZE_% → "1.5em" from `lineHeightPercentFontSize`
  *
@@ -137,7 +140,7 @@ function formatLineHeight(
 ): string | undefined {
   const { lineHeightUnit, lineHeightPx, lineHeightPercentFontSize } = source;
 
-  if (lineHeightUnit === "INTRINSIC_%") return undefined;
+  if (lineHeightUnit === "INTRINSIC_%") return "normal";
 
   if (lineHeightUnit === "PIXELS" && lineHeightPx) {
     return `${pixelRound(lineHeightPx)}px`;

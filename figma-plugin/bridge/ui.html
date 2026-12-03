@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<body style="font: 12px Inter, system-ui, sans-serif; margin: 12px; color: var(--figma-color-text, #222)">
+  <div style="display:flex; align-items:center; gap:8px">
+    <span id="dot" style="width:10px; height:10px; border-radius:5px; background:#c9c9c9"></span>
+    <strong id="state">Connecting…</strong>
+  </div>
+  <p id="detail" style="margin:8px 0 0; color: var(--figma-color-text-secondary, #666)">
+    Looking for the Framelink MCP on this computer.
+  </p>
+  <p style="margin:8px 0 0; color: var(--figma-color-text-tertiary, #999)">Keep this window open while Claude reads the design.</p>
+  <script>
+    // The UI iframe owns the socket: the plugin's main thread has no network.
+    // It relays requests to code.js and answers back, and reconnects forever,
+    // because MCP servers come and go with Claude Code sessions.
+    const URLS = ["ws://127.0.0.1:38450", "ws://localhost:38450"];
+    let file = null;
+    let socket = null;
+    let attempt = 0;
+    let served = 0;
+
+    function show(state, detail, color) {
+      document.getElementById("state").textContent = state;
+      document.getElementById("detail").textContent = detail;
+      document.getElementById("dot").style.background = color;
+    }
+
+    function connect() {
+      if (!file) return;
+      const url = URLS[attempt++ % URLS.length];
+      const ws = new WebSocket(url);
+      ws.onopen = () => {
+        socket = ws;
+        ws.send(JSON.stringify({ type: "hello", role: "plugin", fileKey: file.fileKey, fileName: file.fileName }));
+        show("Connected", `Serving "${file.fileName}" to Claude Code.`, "#2f9e44");
+      };
+      ws.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === "request") parent.postMessage({ pluginMessage: message }, "*");
+      };
+      ws.onclose = () => {
+        if (socket === ws) socket = null;
+        show("Waiting for Claude Code", "Start a Claude Code session with the figma-framelink MCP.", "#c9c9c9");
+        setTimeout(connect, 2000);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    window.onmessage = (event) => {
+      const message = event.data.pluginMessage;
+      if (!message) return;
+      if (message.type === "file") {
+        file = message;
+        connect();
+      } else if (message.type === "response" && socket) {
+        socket.send(JSON.stringify(message));
+        served++;
+        show("Connected", `Serving "${file.fileName}" · ${served} requests answered.`, "#2f9e44");
+      }
+    };
+  </script>
+</body>
+</html>

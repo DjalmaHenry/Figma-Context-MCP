@@ -102,6 +102,8 @@ The server supports two transports (configured in `src/server.ts`):
 - `FIGMA_VARIABLES_FILE` or `--variables-file` — Variables export used to name design tokens
 - `FRAMELINK_RESOLVE_REFERENCES` or `--resolve-references` — Allow extra API calls to resolve references
 - `FRAMELINK_CACHE_TTL` or `--cache-ttl` — Disk cache TTL in minutes (0 = off)
+- `FIGMA_FIG_FILES` or `--fig-files` — `.fig` files/folders saved from Figma (default `~/Downloads`). A saved copy whose file key matches serves reads with no API call (`src/services/fig-files.ts`, `src/fig/`: Kiwi decode → REST-shaped nodes, instances expanded)
+- `FRAMELINK_PLUGIN_PORT` or `--plugin-port` — Port for the Framelink Bridge plugin (default 38450, 0 = off). While the plugin runs in Figma Desktop, reads bypass the REST API (`src/services/plugin-bridge.ts`, `figma-plugin/bridge/`)
 
 ### Path Alias
 

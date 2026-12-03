@@ -63,7 +63,7 @@ describe("collectVariableBindings", () => {
 });
 
 describe("applyVariableNames", () => {
-  it("names bindings and modes, and defines each token per mode with aliases by name", () => {
+  it("names bindings and modes, and defines each token per mode with aliases by name, alias targets included", () => {
     const body = {
       vars: { fill: "VariableID:1:1", gap: "VariableID:1:2" },
       modes: { "VariableCollectionId:1:0": "1:1" },
@@ -79,6 +79,8 @@ describe("applyVariableNames", () => {
       type: "color",
       values: { Light: "#FFFFFF", Dark: "{gray/900}" },
     });
+    // Bound by no node, listed because a listed token aliases it.
+    expect(definitions["gray/900"]).toEqual({ value: 0 });
     expect(dropped).toBe(0);
   });
 

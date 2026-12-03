@@ -555,10 +555,10 @@ describe("buildFormattedText — list formatting", () => {
 });
 
 describe("extractTextStyle — line height", () => {
-  it("omits lineHeight when the node uses Figma's auto (INTRINSIC_%) mode", async () => {
+  it("emits Figma's auto (INTRINSIC_%) line height as CSS normal", async () => {
     // Real Figma shape: auto line height still reports a `lineHeightPx` (the
-    // computed intrinsic value for the current font). Before the fix this
-    // leaked out as an em string like "1.2102272851126534em".
+    // intrinsic value for the font Figma rendered with), which must not leak
+    // out as an em ratio like "1.2102272851126534em".
     const { nodes, globalVars } = await extract([
       makeText({
         characters: "auto",
@@ -574,7 +574,7 @@ describe("extractTextStyle — line height", () => {
     ]);
     const styleRef = nodes[0].textStyle as string;
     const style = globalVars.styles[styleRef] as SimplifiedTextStyle;
-    expect(style.lineHeight).toBeUndefined();
+    expect(style.lineHeight).toBe("normal");
   });
 
   it("emits explicit pixel line heights as px, rounded", async () => {
