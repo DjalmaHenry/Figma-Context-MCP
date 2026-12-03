@@ -256,8 +256,15 @@ describe("saved .fig files", () => {
     expect(formatted).toContain("Read from a local copy of the file");
   });
 
-  it("leaves a file it has no copy of to the next source", async () => {
-    const service = new FigmaService(noAuth, { figFiles: [dir], pluginPort: 0 });
-    await expect(service.getRawNode("OTHERKEY", "2:1")).rejects.toThrow(/Save local copy/);
+  // With no copy and no API credentials nothing can answer, and a model told
+  // only "not found" builds the screen from guesswork. The read must stop the
+  // task until the user provides the file.
+  it("stops until the user provides the file, then reads the copy they point at", async () => {
+    const service = new FigmaService(noAuth, { figFiles: [], pluginPort: 0 });
+    await expect(service.getRawNode(FILE_KEY, "2:1")).rejects.toThrow(/^STOP.*Save local copy/s);
+
+    await service.useFigFile(join(dir, "design.fig"));
+    const { origin } = await service.getRawNode(FILE_KEY, "2:1");
+    expect(origin).toMatchObject({ kind: "fig", path: join(dir, "design.fig") });
   });
 });

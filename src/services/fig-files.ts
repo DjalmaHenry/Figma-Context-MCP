@@ -26,14 +26,43 @@ type Entry = {
  */
 export class FigFileLibrary {
   private readonly entries = new Map<string, Entry>();
+  // Paths the user tied to a file key. Some saved copies carry no key of
+  // their own and so cannot be matched to a link; when the user points at
+  // one for a given link, that pairing is the only evidence there is.
+  private readonly assigned = new Map<string, string>();
 
   constructor(private readonly locations: string[]) {}
+
+  /**
+   * A file the user pointed at during a session (a path pasted or dragged into
+   * the chat), searched from then on along with the configured locations.
+   * Throws when the path is not a readable .fig, so the caller can say so
+   * instead of reporting the design as missing later.
+   */
+  async add(path: string, fileKey?: string): Promise<FigFileMatch> {
+    const info = await stat(path).catch(() => undefined);
+    if (!info?.isFile()) throw new Error(`No file at ${path}`);
+    const document = await this.open(path);
+    if (!document) {
+      throw new Error(
+        `${path} is not a Figma file this server can read. Save it again from Figma with File → Save local copy….`,
+      );
+    }
+    if (document.fileKey && fileKey && document.fileKey !== fileKey) {
+      throw new Error(
+        `${path} is a copy of "${document.fileName}" (file key ${document.fileKey}), not of the linked file ${fileKey}.`,
+      );
+    }
+    if (!document.fileKey && fileKey) this.assigned.set(path, fileKey);
+    if (!this.locations.includes(path)) this.locations.push(path);
+    return { document, path };
+  }
 
   async find(fileKey: string): Promise<FigFileMatch | undefined> {
     let best: (FigFileMatch & { savedAt: number }) | undefined;
     for (const path of await this.candidates()) {
       const document = await this.open(path);
-      if (!document || document.fileKey !== fileKey) continue;
+      if (!document || (document.fileKey ?? this.assigned.get(path)) !== fileKey) continue;
       const savedAt = Date.parse(document.exportedAt ?? "") || 0;
       if (!best || savedAt > best.savedAt) best = { document, path, savedAt };
     }

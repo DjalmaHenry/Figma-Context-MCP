@@ -13,16 +13,18 @@ import {
   downloadFigmaImagesTool,
   getFigmaDataTool,
   getFigmaOutlineTool,
+  useFigFileTool,
   type DownloadImagesParams,
   type GetFigmaDataParams,
   type GetFigmaOutlineParams,
+  type UseFigFileParams,
 } from "./tools/index.js";
 
 const serverInfo = {
-  name: "Figma MCP Server",
+  name: "FigLocal MCP",
   version: process.env.NPM_PACKAGE_VERSION ?? "unknown",
   description:
-    "Gives AI coding agents access to Figma design data, providing layout, styling, and content information for implementing designs.",
+    "Gives AI coding agents exact Figma design data — layout, styling, tokens, components — read from a .fig saved from Figma, with no Figma API quota.",
 };
 
 // Sent to the client at initialize; Claude Code puts it in the model's context.
@@ -39,7 +41,7 @@ const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
 7. template=EL-… nodes share the body in ELEMENTS; GLOBAL_VARS holds styles used 2+ times.
 8. Read NOTES first: they say what data is missing and why.
 9. For images and icons, call download_figma_images with the imageRef / node ids from the data. Compare your result against a PNG render of the frame when possible.
-10. Design reads are served from a local copy when one exists: a .fig file saved from Figma, or the Framelink Bridge plugin running in Figma Desktop. If a call fails for lack of one, ask the user to open the file in Figma and use File → Save local copy… (into ~/Downloads unless FIGMA_FIG_FILES says otherwise), then retry. Local reads use no Figma API quota. A NOTE says when data came from a saved copy; if the user mentions recent design edits, ask them to save the copy again.`;
+10. Design data comes from a .fig the user saved from Figma (File → Save local copy…), with no Figma API call. Copies in ~/Downloads (or FIGMA_FIG_FILES) are found by the link's file key; when the user sends a .fig path in the chat, call use_fig_file with it first. If a call answers STOP because no copy is available, end your turn and ask the user for the file as that message says; never implement, estimate or fall back to screenshots while it is missing. A NOTE names the copy and the date it was saved; if the user mentions design edits made after that date, ask them to save the copy again.`;
 
 type ServerTransport = Extract<Transport, "stdio" | "http">;
 
@@ -135,6 +137,17 @@ function registerTools(
       annotations: { readOnlyHint: true },
     },
     (params: GetFigmaOutlineParams) => getFigmaOutlineTool.handler(params, figmaService),
+  );
+
+  server.registerTool(
+    useFigFileTool.name,
+    {
+      title: "Use .fig File",
+      description: useFigFileTool.description,
+      inputSchema: useFigFileTool.parametersSchema,
+      annotations: { readOnlyHint: true },
+    },
+    (params: UseFigFileParams) => useFigFileTool.handler(params, figmaService),
   );
 
   if (!options.skipImageDownloads) {

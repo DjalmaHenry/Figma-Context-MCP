@@ -112,7 +112,7 @@ export class FigmaService {
   private fileVariables?: Promise<VariableLookup>;
   private readonly cache?: ResponseCache;
   private readonly bridge?: PluginBridge;
-  private readonly figFiles?: FigFileLibrary;
+  private readonly figFiles: FigFileLibrary;
   readonly resolveReferences: boolean;
 
   constructor(
@@ -136,7 +136,16 @@ export class FigmaService {
       this.cache = new ResponseCache(cacheDir, cacheTtlMinutes * 60_000);
     }
     this.bridge = bridge ?? (pluginPort ? PluginBridge.shared(pluginPort) : undefined);
-    if (figFiles?.length) this.figFiles = new FigFileLibrary(figFiles);
+    this.figFiles = new FigFileLibrary([...(figFiles ?? [])]);
+  }
+
+  /** Serve design reads for the file saved at `path` from now on. */
+  useFigFile(path: string, fileKey?: string): Promise<FigFileMatch> {
+    return this.figFiles.add(path, fileKey);
+  }
+
+  private get hasCredentials(): boolean {
+    return !!(this.apiKey || this.oauthToken);
   }
 
   /**
@@ -148,7 +157,7 @@ export class FigmaService {
   ): Promise<{ kind: "plugin"; fileName: string; exact: boolean } | FigFileMatch | undefined> {
     const plugin = await this.bridge?.findFile(fileKey);
     if (plugin) return { kind: "plugin", fileName: plugin.fileName, exact: plugin.exact };
-    return this.figFiles?.find(fileKey);
+    return this.figFiles.find(fileKey);
   }
 
   /**
@@ -163,7 +172,10 @@ export class FigmaService {
     params: { ids?: string[]; depth: number | null },
   ): Promise<RawResponse<T> | undefined> {
     const source = await this.localSource(fileKey);
-    if (!source) return undefined;
+    if (!source) {
+      if (!this.hasCredentials) throw new MissingLocalCopyError(fileKey);
+      return undefined;
+    }
 
     let result: T & { variables?: unknown };
     let origin: LocalOrigin;
@@ -220,9 +232,7 @@ export class FigmaService {
 
     if (!this.apiKey) {
       throw new Error(
-        this.bridge || this.figFiles
-          ? "No local copy of this file was found. In Figma, open the file and use File → Save local copy…, saving the .fig into a folder listed in FIGMA_FIG_FILES (default: ~/Downloads); or run the Framelink Bridge plugin in Figma Desktop; or configure FIGMA_API_KEY to use the REST API."
-          : "Figma API authentication is required. Configure FIGMA_API_KEY or FIGMA_OAUTH_TOKEN on the server, or send X-Figma-Token / Authorization: Bearer on the HTTP request.",
+        "Figma API authentication is required for this request. Configure FIGMA_API_KEY or FIGMA_OAUTH_TOKEN on the server, or send X-Figma-Token / Authorization: Bearer on the HTTP request.",
       );
     }
 
@@ -367,6 +377,7 @@ export class FigmaService {
       return this.downloadImagesViaPlugin(fileKey, localPath, items, options);
     }
     if (source) return this.downloadImagesFromFig(source, localPath, items);
+    if (!this.hasCredentials) throw new MissingLocalCopyError(fileKey);
 
     const resolvedPath = localPath;
     const { pngScale = 2, svgOptions } = options;
@@ -718,5 +729,26 @@ export class FigmaService {
       Logger.log(`Could not fetch referenced nodes: ${String(error)}`);
       return undefined;
     }
+  }
+}
+
+/**
+ * No saved copy of the file and no API credentials: nothing can answer. The
+ * message is addressed to the model reading the tool result, and it is a stop
+ * — a model told only "not found" goes on to build the screen from a
+ * screenshot, memory or guesswork, which is the outcome this server exists to
+ * prevent. Only the user can produce the file, so the turn ends with them.
+ */
+export class MissingLocalCopyError extends Error {
+  constructor(readonly fileKey: string) {
+    super(
+      `STOP — the design for file ${fileKey} is not available, and the task cannot continue without it. ` +
+        "Do not implement, estimate or guess any part of the design, and do not use screenshots or earlier context in its place. " +
+        "End your turn by asking the user to: (1) open the file in Figma and use File → Save local copy…; " +
+        "(2) send the path of the saved .fig in the chat (dragging the file into the terminal pastes its path). " +
+        "When they reply, call use_fig_file with that path, then repeat this request. " +
+        "If the user prefers, they can instead save the copy into ~/Downloads (or a folder in FIGMA_FIG_FILES) and say so.",
+    );
+    this.name = "MissingLocalCopyError";
   }
 }

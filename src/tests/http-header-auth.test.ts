@@ -172,7 +172,7 @@ describe("HTTP header Figma API key authentication", () => {
     });
   });
 
-  it("returns a tool error when no server or request credentials are available", async () => {
+  it("stops and asks for a saved copy when there is no copy and no credentials", async () => {
     await connectClient();
 
     const result = await client.request(
@@ -189,9 +189,8 @@ describe("HTTP header Figma API key authentication", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].type).toBe("text");
     if (result.content[0].type === "text") {
-      expect(result.content[0].text).toContain(
-        "send X-Figma-Token / Authorization: Bearer on the HTTP request",
-      );
+      expect(result.content[0].text).toContain("STOP");
+      expect(result.content[0].text).toContain("Save local copy");
     }
     expect(figmaRequestCount()).toBe(0);
   });
