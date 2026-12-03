@@ -69,6 +69,7 @@ export async function startServer(config: ServerConfig): Promise<void> {
     outputFormat: config.outputFormat,
     skipImageDownloads: config.skipImageDownloads,
     imageDir: config.imageDir,
+    figma: config.figma,
   };
 
   if (config.isStdioMode) {

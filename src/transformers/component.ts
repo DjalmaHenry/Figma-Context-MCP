@@ -3,12 +3,15 @@ import type { Component, ComponentSet } from "@figma/rest-api-spec";
 export interface SimplifiedPropertyDefinition {
   type: string;
   defaultValue: boolean | string;
+  /** VARIANT only: every value the variant axis accepts. */
+  options?: string[];
 }
 
 export interface SimplifiedComponentDefinition {
   id: string;
   key: string;
   name: string;
+  description?: string;
   componentSetId?: string;
   propertyDefinitions?: Record<string, SimplifiedPropertyDefinition>;
 }
@@ -19,7 +22,20 @@ export interface SimplifiedComponentSetDefinition {
   name: string;
   description?: string;
   propertyDefinitions?: Record<string, SimplifiedPropertyDefinition>;
+  /**
+   * Variant axes → values, read from the names of the variants present in this
+   * payload ("Style=Primary, State=Hover"). Emitted only when the set's own
+   * propertyDefinitions are unknown (the set lives outside the fetched node),
+   * so it lists the values seen here, not necessarily every option.
+   */
+  variants?: Record<string, string[]>;
 }
+
+type RawPropertyDefinition = {
+  type: string;
+  defaultValue: boolean | string;
+  variantOptions?: string[];
+};
 
 /**
  * Strip the #nodeId suffix from Figma property names.
@@ -30,55 +46,66 @@ export function stripPropertyNameSuffix(name: string): string {
   return hashIndex === -1 ? name : name.substring(0, hashIndex);
 }
 
+// All four Figma property kinds carry design intent: VARIANT axes are the
+// component's states (Style=Primary, State=Hover) and INSTANCE_SWAP slots say
+// which nested component fills an icon/slot. Both map directly onto props of
+// the component an implementation builds.
+const PROPERTY_TYPES = new Set(["BOOLEAN", "TEXT", "VARIANT", "INSTANCE_SWAP"]);
+
 /**
  * Simplify componentPropertyDefinitions from the raw Figma format to a flat
- * Record of property name → default value. Only extracts BOOLEAN and TEXT
- * properties for Phase 1.
+ * Record of property name → { type, defaultValue, options? }.
  */
 export function simplifyPropertyDefinitions(
-  definitions: Record<string, { type: string; defaultValue: boolean | string }>,
+  definitions: Record<string, RawPropertyDefinition>,
 ): Record<string, SimplifiedPropertyDefinition> {
   const result: Record<string, SimplifiedPropertyDefinition> = {};
   for (const [name, def] of Object.entries(definitions)) {
-    if (def.type === "BOOLEAN" || def.type === "TEXT") {
-      result[stripPropertyNameSuffix(name)] = {
-        type: def.type.toLowerCase(),
-        defaultValue: def.defaultValue,
-      };
-    }
+    if (!PROPERTY_TYPES.has(def.type)) continue;
+    const simplified: SimplifiedPropertyDefinition = {
+      type: def.type.toLowerCase(),
+      defaultValue: def.defaultValue,
+    };
+    if (def.variantOptions?.length) simplified.options = def.variantOptions;
+    result[stripPropertyNameSuffix(name)] = simplified;
   }
   return result;
 }
 
+// Figma's reference keys renamed to the SimplifiedNode field they drive.
+const REFERENCE_KEYS: Record<string, string> = {
+  visible: "visible",
+  characters: "text",
+  mainComponent: "component",
+};
+
 /**
- * Simplify componentPropertyReferences from the raw Figma format.
- * Strips #nodeId suffixes from property names and renames "characters" key to "text"
- * to match SimplifiedNode's text field.
- * Only handles "visible" (BOOLEAN) and "characters" (TEXT) references for Phase 1.
+ * Simplify componentPropertyReferences from the raw Figma format: strip the
+ * #nodeId suffixes and rename keys to the fields they control (`characters` →
+ * `text`, `mainComponent` → `component` for instance-swap slots).
  */
 export function simplifyPropertyReferences(
   references: Record<string, string>,
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, value] of Object.entries(references)) {
-    if (key === "visible" || key === "characters") {
-      const outputKey = key === "characters" ? "text" : key;
-      result[outputKey] = stripPropertyNameSuffix(value);
-    }
+    const outputKey = REFERENCE_KEYS[key];
+    if (outputKey) result[outputKey] = stripPropertyNameSuffix(value);
   }
   return result;
 }
 
 /**
  * Simplify instance componentProperties from the verbose Figma format to a flat
- * Record of property name → value. Only extracts BOOLEAN and TEXT properties for Phase 1.
+ * Record of property name → value. INSTANCE_SWAP values are component node ids,
+ * resolvable through the COMPONENTS section.
  */
 export function simplifyComponentProperties(
   properties: Record<string, { type: string; value: boolean | string }>,
 ): Record<string, boolean | string> {
   const result: Record<string, boolean | string> = {};
   for (const [name, prop] of Object.entries(properties)) {
-    if (prop.type === "BOOLEAN" || prop.type === "TEXT") {
+    if (PROPERTY_TYPES.has(prop.type)) {
       result[stripPropertyNameSuffix(name)] = prop.value;
     }
   }
@@ -99,6 +126,7 @@ export function simplifyComponents(
         id,
         key: comp.key,
         name: comp.name,
+        ...(comp.description && { description: comp.description }),
         componentSetId: comp.componentSetId,
         ...(propertyDefinitions?.[id] && {
           propertyDefinitions: propertyDefinitions[id],
@@ -122,11 +150,33 @@ export function simplifyComponentSets(
         id,
         key: set.key,
         name: set.name,
-        description: set.description,
+        ...(set.description && { description: set.description }),
         ...(propertyDefinitions?.[id] && {
           propertyDefinitions: propertyDefinitions[id],
         }),
       },
     ]),
   );
+}
+
+/**
+ * Fill `variants` on every component set whose definitions weren't walked,
+ * from its variant components' names. Free (no API call), and enough to model
+ * the set as a component with one prop per axis.
+ */
+export function deriveVariantAxes(
+  components: Record<string, SimplifiedComponentDefinition>,
+  componentSets: Record<string, SimplifiedComponentSetDefinition>,
+): void {
+  for (const component of Object.values(components)) {
+    const set = component.componentSetId ? componentSets[component.componentSetId] : undefined;
+    if (!set || set.propertyDefinitions) continue;
+    for (const pair of component.name.split(",")) {
+      const [axis, value] = pair.split("=").map((part) => part.trim());
+      if (!axis || value === undefined) continue;
+      set.variants ??= {};
+      const values = (set.variants[axis] ??= []);
+      if (!values.includes(value)) values.push(value);
+    }
+  }
 }

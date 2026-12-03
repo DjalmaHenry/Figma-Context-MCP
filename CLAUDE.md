@@ -58,19 +58,26 @@ The server supports two transports (configured in `src/server.ts`):
 
 1. **MCP Tools** (`src/mcp/tools/`) — Define tool schemas and handlers
 
+   - `get_figma_outline` — Lists pages, top-level frames/sections, flows (navigation aid for large files)
    - `get_figma_data` — Fetches and simplifies Figma design data
    - `download_figma_images` — Downloads images from Figma
+
+   Server-level usage guidance for the model lives in `SERVER_INSTRUCTIONS` (`src/mcp/index.ts`).
 
 2. **Figma Service** (`src/services/figma.ts`) — API client for Figma REST API
 
    - Handles auth (Personal Access Token or OAuth)
-   - Methods: `getRawFile()`, `getRawNode()`, `downloadImages()`
+   - Methods: `getRawFile()`, `getRawNode()`, `downloadImages()`, `getVariableLookup()`, `getShallowNodes()`
+   - Every extra call draws from the same per-seat quota as design fetches, so calls beyond the
+     one design fetch are opt-in (`resolveReferences`); design reads can go through the disk
+     cache in `response-cache.ts`
 
 3. **Extractor System** (`src/extractors/`) — Transforms raw Figma API responses
 
    - `design-extractor.ts` — Entry point, parses API response and calls extractors
    - `node-walker.ts` — Recursive traversal applying extractors to each node
-   - `built-in.ts` — Built-in extractors: `layoutExtractor`, `textExtractor`, `visualsExtractor`, `componentExtractor`
+   - `built-in.ts` — Built-in extractors: `layoutExtractor`, `textExtractor`, `visualsExtractor`, `componentExtractor`, `variablesExtractor`, `handoffExtractor`
+   - Variable ids recorded by the walk are named in `design-extractor.ts` before the finalize pass, because element dedup hashes node bodies
    - Extractors are composable; `allExtractors` combines all built-ins
 
 4. **Transformers** (`src/transformers/`) — Convert specific Figma properties
@@ -78,7 +85,9 @@ The server supports two transports (configured in `src/server.ts`):
    - `style.ts` — Visual styling (fills, strokes)
    - `effects.ts` — Effects (shadows, blurs)
    - `text.ts` — Text content and styling
-   - `component.ts` — Component metadata
+   - `component.ts` — Component metadata (all four property kinds, variant axes)
+   - `interactions.ts` — Prototype interactions
+   - `variables.ts` — Variable bindings, lookup parsing, naming
 
 ### Configuration
 
@@ -90,6 +99,9 @@ The server supports two transports (configured in `src/server.ts`):
 - `OUTPUT_FORMAT` or `--format` — Output format: `tree` (default), `yaml`, or `json`
 - `--json` — Back-compat alias for `--format=json`
 - `--skip-image-downloads` — Disable image download tool
+- `FIGMA_VARIABLES_FILE` or `--variables-file` — Variables export used to name design tokens
+- `FRAMELINK_RESOLVE_REFERENCES` or `--resolve-references` — Allow extra API calls to resolve references
+- `FRAMELINK_CACHE_TTL` or `--cache-ttl` — Disk cache TTL in minutes (0 = off)
 
 ### Path Alias
 

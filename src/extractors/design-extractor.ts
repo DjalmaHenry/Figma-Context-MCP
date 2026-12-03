@@ -6,9 +6,20 @@ import type {
   ComponentSet,
   Style,
 } from "@figma/rest-api-spec";
-import { simplifyComponents, simplifyComponentSets } from "~/transformers/component.js";
+import {
+  deriveVariantAxes,
+  simplifyComponents,
+  simplifyComponentSets,
+} from "~/transformers/component.js";
 import { tagError } from "~/utils/error-meta.js";
-import type { ExtractorFn, TraversalOptions, SimplifiedDesign } from "./types.js";
+import { applyVariableNames, droppedBindingsNote } from "~/transformers/variables.js";
+import type {
+  ElementBody,
+  ExtractorFn,
+  TraversalOptions,
+  SimplifiedDesign,
+  SimplifiedNode,
+} from "./types.js";
 import { extractFromDesign } from "./node-walker.js";
 import { finalizeDesign } from "./finalize.js";
 
@@ -21,7 +32,7 @@ export async function simplifyRawFigmaObject(
   options: TraversalOptions = {},
 ): Promise<SimplifiedDesign> {
   // Extract components, componentSets, and raw nodes from API response
-  const { metadata, rawNodes, components, componentSets, extraStyles } =
+  const { metadata, rawNodes, components, componentSets, extraStyles, flows } =
     parseAPIResponse(apiResponse);
 
   // Process nodes using the flexible extractor system
@@ -34,13 +45,18 @@ export async function simplifyRawFigmaObject(
   // Finalize pass: count-gate style hoisting (and, later, element dedup). Runs
   // here, after the full walk, because it needs whole-tree usage counts the
   // single-pass extractors can't see. See finalize.ts.
+  const { definitions, dropped } = applyVariableNames(
+    designBodies({ nodes: extractedNodes, elements: {} }),
+    options.variables?.lookup,
+  );
+
   const { nodes, globalVars, elements } = finalizeDesign(
     extractedNodes,
     walkedGlobalVars,
     traversalState.namedStyleKeys,
   );
 
-  return {
+  const design: SimplifiedDesign = {
     ...metadata,
     nodes,
     components: simplifyComponents(components, traversalState.componentPropertyDefinitions),
@@ -51,6 +67,59 @@ export async function simplifyRawFigmaObject(
     globalVars,
     elements,
   };
+  if (flows.length) design.flows = flows;
+  if (Object.keys(definitions).length) design.variables = definitions;
+  if (dropped) design.notes = [droppedBindingsNote(dropped, options.variables?.problems ?? [])];
+  deriveVariantAxes(design.components, design.componentSets);
+
+  const destinations = collectDestinationIds(design);
+  if (destinations.size) {
+    design.prototypeDestinations = nameNodes(rawNodes, destinations);
+  }
+  return design;
+}
+
+/**
+ * Every node body in the design: tree nodes plus deduplicated element bodies.
+ * Post-walk passes that rewrite per-node fields must visit both, because after
+ * dedup a repeated body lives only in `elements`.
+ */
+export function* designBodies(
+  design: Pick<SimplifiedDesign, "nodes" | "elements">,
+): Generator<SimplifiedNode | ElementBody> {
+  const stack = [...design.nodes];
+  while (stack.length) {
+    const node = stack.pop()!;
+    yield node;
+    if (node.children) stack.push(...node.children);
+  }
+  yield* Object.values(design.elements);
+}
+
+function collectDestinationIds(design: SimplifiedDesign): Set<string> {
+  const ids = new Set<string>();
+  for (const body of designBodies(design)) {
+    for (const interaction of body.interactions ?? []) {
+      if (interaction.to) ids.add(interaction.to);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Name the wanted ids from the raw tree, hidden nodes included — a prototype
+ * can target a frame the walker skipped. Ids outside the fetched subtree stay
+ * unnamed here; the caller resolves those with an API lookup.
+ */
+function nameNodes(roots: FigmaDocumentNode[], wanted: Set<string>): Record<string, string> {
+  const names: Record<string, string> = {};
+  const stack = [...roots];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (wanted.has(node.id)) names[node.id] = node.name;
+    if ("children" in node) stack.push(...(node.children as FigmaDocumentNode[]));
+  }
+  return names;
 }
 
 /**
@@ -96,6 +165,16 @@ function parseAPIResponse(data: GetFileResponse | GetFileNodesResponse) {
     nodesToParse = data.document.children;
   }
 
+  // Flows are declared on pages (CANVAS nodes), so a node-scoped fetch never
+  // sees them; the outline tool surfaces them for that case.
+  const flows: NonNullable<SimplifiedDesign["flows"]> = [];
+  for (const node of nodesToParse) {
+    if (node.type !== "CANVAS") continue;
+    for (const flow of node.flowStartingPoints ?? []) {
+      flows.push({ name: flow.name, startNodeId: flow.nodeId });
+    }
+  }
+
   const { name } = data;
 
   return {
@@ -106,5 +185,6 @@ function parseAPIResponse(data: GetFileResponse | GetFileNodesResponse) {
     extraStyles,
     components: aggregatedComponents,
     componentSets: aggregatedComponentSets,
+    flows,
   };
 }

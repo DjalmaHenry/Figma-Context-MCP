@@ -20,6 +20,8 @@ import {
   simplifyPropertyDefinitions,
   simplifyPropertyReferences,
 } from "~/transformers/component.js";
+import { simplifyInteractions } from "~/transformers/interactions.js";
+import { collectVariableBindings } from "~/transformers/variables.js";
 import { hasAutoLayout, hasValue, isRectangleCornerRadii } from "~/utils/identity.js";
 import { isVisible, stableStringify } from "~/utils/common.js";
 import { createHash } from "node:crypto";
@@ -221,6 +223,99 @@ export const visualsExtractor: ExtractorFn = (node, result, context) => {
   if (hasValue("rectangleCornerRadii", node, isRectangleCornerRadii)) {
     result.borderRadius = `${node.rectangleCornerRadii[0]}px ${node.rectangleCornerRadii[1]}px ${node.rectangleCornerRadii[2]}px ${node.rectangleCornerRadii[3]}px`;
   }
+
+  // The REST API reports rotation in radians, counter-clockwise; CSS rotate()
+  // is clockwise. Sub-0.01° values are float noise from un-rotated nodes.
+  if ("rotation" in node && typeof node.rotation === "number") {
+    const degrees = Math.round(((-node.rotation * 180) / Math.PI) * 100) / 100;
+    if (Math.abs(degrees) >= 0.01) {
+      result.rotate = `${degrees}deg`;
+      const size = unrotatedSize(node, node.rotation);
+      if (size) result.unrotatedSize = size;
+    }
+  }
+
+  if ("blendMode" in node && typeof node.blendMode === "string") {
+    const blend = CSS_BLEND_MODES[node.blendMode];
+    if (blend) result.blendMode = blend;
+  }
+
+  if ("isMask" in node && node.isMask) result.mask = true;
+};
+
+// Figma blend mode → CSS mix-blend-mode. PASS_THROUGH/NORMAL mean no blending
+// and are omitted. LINEAR_BURN has no CSS equivalent; its Figma name is kept
+// so the consumer sees it rather than a silently wrong substitute.
+const CSS_BLEND_MODES: Record<string, string> = {
+  DARKEN: "darken",
+  MULTIPLY: "multiply",
+  LINEAR_BURN: "LINEAR_BURN (no CSS equivalent)",
+  COLOR_BURN: "color-burn",
+  LIGHTEN: "lighten",
+  SCREEN: "screen",
+  LINEAR_DODGE: "plus-lighter",
+  COLOR_DODGE: "color-dodge",
+  OVERLAY: "overlay",
+  SOFT_LIGHT: "soft-light",
+  HARD_LIGHT: "hard-light",
+  DIFFERENCE: "difference",
+  EXCLUSION: "exclusion",
+  HUE: "hue",
+  SATURATION: "saturation",
+  COLOR: "color",
+  LUMINOSITY: "luminosity",
+};
+
+/**
+ * The layout's dimensions and position come from absoluteBoundingBox, which is
+ * the axis-aligned box AFTER rotation. Applying `rotate` to an element of that
+ * size would rotate twice, so recover the element's own size by inverting
+ * W = w·|cos| + h·|sin|, H = w·|sin| + h·|cos|. Near 45° the system is
+ * singular and no size is emitted rather than a wrong one.
+ */
+function unrotatedSize(node: FigmaDocumentNode, radians: number): string | undefined {
+  if (!("absoluteBoundingBox" in node) || !node.absoluteBoundingBox) return undefined;
+  const { width: W, height: H } = node.absoluteBoundingBox;
+  const c = Math.abs(Math.cos(radians));
+  const s = Math.abs(Math.sin(radians));
+  const det = c * c - s * s;
+  if (Math.abs(det) < 0.05) return undefined;
+  const w = (W * c - H * s) / det;
+  const h = (H * c - W * s) / det;
+  if (w <= 0 || h <= 0) return undefined;
+  return `${Math.round(w * 100) / 100}x${Math.round(h * 100) / 100}`;
+}
+
+/**
+ * Records which design tokens (Figma variables) drive this node's properties.
+ * Ids are resolved to names after the walk (see applyVariableNames), because
+ * the lookup needs an API call the walker must not make.
+ */
+export const variablesExtractor: ExtractorFn = (node, result) => {
+  const vars = collectVariableBindings(node);
+  if (vars) result.vars = vars;
+  if (
+    "explicitVariableModes" in node &&
+    node.explicitVariableModes &&
+    Object.keys(node.explicitVariableModes).length
+  ) {
+    result.modes = { ...node.explicitVariableModes };
+  }
+};
+
+/**
+ * Dev Mode handoff status and prototype interactions — the two pieces of
+ * designer intent that are about behavior rather than appearance.
+ */
+export const handoffExtractor: ExtractorFn = (node, result) => {
+  if ("devStatus" in node && node.devStatus && node.devStatus.type !== "NONE") {
+    const status = node.devStatus.type.toLowerCase();
+    const note = node.devStatus.description?.trim();
+    result.devStatus = note ? `${status}: ${note}` : status;
+  }
+
+  const interactions = simplifyInteractions(node);
+  if (interactions) result.interactions = interactions;
 };
 
 /**
@@ -268,7 +363,7 @@ export const componentExtractor: ExtractorFn = (node, result, context) => {
     const defs = simplifyPropertyDefinitions(
       node.componentPropertyDefinitions as Record<
         string,
-        { type: string; defaultValue: boolean | string }
+        { type: string; defaultValue: boolean | string; variantOptions?: string[] }
       >,
     );
     if (Object.keys(defs).length > 0) {
@@ -317,7 +412,14 @@ function resolveStyleKey(
 /**
  * All extractors - replicates the current parseNode behavior.
  */
-export const allExtractors = [layoutExtractor, textExtractor, visualsExtractor, componentExtractor];
+export const allExtractors = [
+  layoutExtractor,
+  textExtractor,
+  visualsExtractor,
+  componentExtractor,
+  variablesExtractor,
+  handoffExtractor,
+];
 
 /**
  * Layout and text only - useful for content analysis and layout planning.

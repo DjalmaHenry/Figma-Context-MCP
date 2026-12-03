@@ -577,15 +577,18 @@ describe("component property support", () => {
     expect(instance.children![0].name).toBe("Title");
   });
 
-  it("collects componentPropertyDefinitions during traversal", async () => {
+  // VARIANT axes are the component's states and INSTANCE_SWAP its slots —
+  // both become props of the implemented component, so both must survive.
+  it("collects componentPropertyDefinitions of every kind during traversal", async () => {
     const componentNode = makeNode({
       id: "12:1",
       name: "Product Card",
-      type: "COMPONENT",
+      type: "COMPONENT_SET",
       componentPropertyDefinitions: {
         "On Sale#341:0": { type: "BOOLEAN", defaultValue: true },
         "Title#341:1": { type: "TEXT", defaultValue: "Product Name" },
         "Icon#341:2": { type: "INSTANCE_SWAP", defaultValue: "999:1" },
+        State: { type: "VARIANT", defaultValue: "Default", variantOptions: ["Default", "Hover"] },
       },
       children: [makeNode({ id: "12:2", name: "Title", type: "TEXT", characters: "Product Name" })],
     });
@@ -595,8 +598,9 @@ describe("component property support", () => {
     expect(traversalState.componentPropertyDefinitions["12:1"]).toEqual({
       "On Sale": { type: "boolean", defaultValue: true },
       Title: { type: "text", defaultValue: "Product Name" },
+      Icon: { type: "instance_swap", defaultValue: "999:1" },
+      State: { type: "variant", defaultValue: "Default", options: ["Default", "Hover"] },
     });
-    expect(traversalState.componentPropertyDefinitions["12:1"]).not.toHaveProperty("Icon");
   });
 
   it("annotates componentPropertyReferences with characters→text rename", async () => {

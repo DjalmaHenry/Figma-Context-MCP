@@ -14,7 +14,7 @@ export type {
 export { extractFromDesign } from "./node-walker.js";
 
 // Design-level extraction (unified nodes + components)
-export { simplifyRawFigmaObject } from "./design-extractor.js";
+export { simplifyRawFigmaObject, designBodies } from "./design-extractor.js";
 
 // Built-in extractors and afterChildren helpers
 export {
@@ -22,6 +22,8 @@ export {
   textExtractor,
   visualsExtractor,
   componentExtractor,
+  variablesExtractor,
+  handoffExtractor,
   // Convenience combinations
   allExtractors,
   layoutAndText,

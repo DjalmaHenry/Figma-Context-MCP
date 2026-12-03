@@ -1,6 +1,7 @@
 import { type Command, command } from "cleye";
 import {
   loadEnvFile,
+  resolveFigmaServiceOptions,
   parseOutputFormat,
   resolveAuth,
   requireGlobalCredentials,
@@ -123,7 +124,7 @@ async function run(
     parseOutputFormat(flags.format, "--format") ?? (flags.json ? "json" : "yaml");
 
   const result = await getFigmaData(
-    new FigmaService(auth),
+    new FigmaService(auth, resolveFigmaServiceOptions({}).options),
     { fileKey, nodeId, depth: flags.depth },
     outputFormat,
     {

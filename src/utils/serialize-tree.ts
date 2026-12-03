@@ -23,6 +23,16 @@ export function serializeAsTree(design: SerializableDesign): string {
   // whitespace, which would otherwise produce a malformed `NAME: foo: bar` line.
   sections.push(`NAME: ${quote(design.metadata.name)}`);
 
+  // Notes come first: they change how everything below should be read
+  // (unresolved token names, a payload too large to implement from at once).
+  if (design.metadata.notes?.length) {
+    sections.push(`NOTES:\n${design.metadata.notes.map((note) => `- ${note}`).join("\n")}`);
+  }
+
+  if (design.metadata.flows?.length) {
+    sections.push(`FLOWS:\n${dumpYaml(design.metadata.flows)}`);
+  }
+
   if (Object.keys(design.globalVars.styles).length > 0) {
     sections.push(`\nGLOBAL_VARS:\n${dumpYaml(design.globalVars.styles)}`);
   }
@@ -38,6 +48,17 @@ export function serializeAsTree(design: SerializableDesign): string {
 
   if (Object.keys(design.metadata.componentSets).length > 0) {
     sections.push(`COMPONENT_SETS:\n${dumpYaml(design.metadata.componentSets)}`);
+  }
+
+  if (design.metadata.variables && Object.keys(design.metadata.variables).length > 0) {
+    sections.push(`VARIABLES:\n${dumpYaml(design.metadata.variables)}`);
+  }
+
+  if (
+    design.metadata.prototypeDestinations &&
+    Object.keys(design.metadata.prototypeDestinations).length > 0
+  ) {
+    sections.push(`PROTOTYPE_DESTINATIONS:\n${dumpYaml(design.metadata.prototypeDestinations)}`);
   }
 
   const lines: string[] = ["NODES:"];
@@ -81,6 +102,12 @@ function renderNode(
   if (node.effects !== undefined) parts.push(`effects=${renderStyleValue(node.effects)}`);
   if (node.opacity !== undefined) parts.push(`opacity=${node.opacity}`);
   if (node.borderRadius !== undefined) parts.push(`borderRadius=${maybeQuote(node.borderRadius)}`);
+  if (node.rotate !== undefined) parts.push(`rotate=${node.rotate}`);
+  if (node.unrotatedSize !== undefined) parts.push(`unrotatedSize=${node.unrotatedSize}`);
+  if (node.blendMode !== undefined) parts.push(`blendMode=${maybeQuote(node.blendMode)}`);
+  if (node.mask !== undefined) parts.push(`mask=${node.mask}`);
+  if (node.vars !== undefined) parts.push(`vars=${JSON.stringify(node.vars)}`);
+  if (node.modes !== undefined) parts.push(`modes=${JSON.stringify(node.modes)}`);
   if (node.styles !== undefined) parts.push(`styles=${maybeQuote(node.styles)}`);
   if (node.componentId !== undefined) parts.push(`componentId=${node.componentId}`);
   if (node.componentProperties !== undefined) {
@@ -91,6 +118,10 @@ function renderNode(
   }
   if (node.textStyle !== undefined) parts.push(`textStyle=${renderStyleValue(node.textStyle)}`);
   if (node.boldWeight !== undefined) parts.push(`boldWeight=${node.boldWeight}`);
+  if (node.devStatus !== undefined) parts.push(`devStatus=${quote(node.devStatus)}`);
+  if (node.interactions !== undefined) {
+    parts.push(`interactions=${JSON.stringify(node.interactions)}`);
+  }
   if (node.text !== undefined) parts.push(`text=${quote(node.text)}`);
 
   out.push(indent + parts.join(" "));

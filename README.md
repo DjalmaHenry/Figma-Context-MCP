@@ -86,6 +86,60 @@ Or you can set `FIGMA_API_KEY` and `PORT` in the `env` field.
 
 If you need more information on how to configure the Framelink MCP for Figma, see the [Framelink docs](https://www.framelink.ai/docs/quickstart?utm_source=github&utm_medium=referral&utm_campaign=readme).
 
+## Claude Code
+
+This fork is tuned for [Claude Code](https://claude.com/claude-code): the server sends usage
+instructions on connect, adds a `get_figma_outline` tool for navigating large files, and
+includes design intent the upstream output drops (min/max sizes, constraints, sticky/fixed
+scrolling, clipping, rotation, blend modes, masks, variant axes, instance-swap slots, component
+descriptions, Dev Mode status, prototype interactions and flows, design tokens with per-mode
+values).
+
+### Install from source
+
+```bash
+git clone https://github.com/DjalmaHenry/Figma-Context-MCP.git
+cd Figma-Context-MCP && pnpm install && pnpm build
+claude mcp add figma-framelink -s user \
+  -e FIGMA_API_KEY=YOUR-KEY -e FRAMELINK_TELEMETRY=off -e FRAMELINK_CACHE_TTL=720 \
+  -- node "$PWD/dist/bin.js" --stdio
+```
+
+Restart Claude Code after adding or rebuilding the server.
+
+### Tools
+
+| Tool                    | Use                                                                                                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_figma_outline`     | Pages, top-level frames and sections with ids and sizes, prototype flow starting points, Dev Mode status. Call first for a file or page URL.                           |
+| `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame: a whole page can exceed the tool-result limit, and the payload says so in `NOTES` when it does. |
+| `download_figma_images` | Image fills, SVG icons and PNG renders.                                                                                                                                |
+
+### API quota
+
+Figma's REST budgets are per seat, and Viewer or Collaborator seats can be exhausted in a
+handful of calls, after which every request returns 429 for days. Two options protect it:
+
+| Option               | Env / flag                                                                 | Effect                                                                                                                                                                                                                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Disk cache           | `FRAMELINK_CACHE_TTL` / `--cache-ttl` (minutes, default off)               | Repeated reads of the same node come from `~/.cache/framelink-mcp`. On a 429, the last cached copy is served whatever its age, and the payload states when it was fetched.                                                                                                                                |
+| Reference resolution | `FRAMELINK_RESOLVE_REFERENCES=true` / `--resolve-references` (default off) | Spends extra calls to name variables through the variables API, read the variant axes of component sets outside the fetched node, and name prototype destinations on other screens. Without it, variant axes are derived from the variant names present, and unresolved references are listed in `NOTES`. |
+
+### Design tokens without an Enterprise plan
+
+Figma's variables REST API requires an Enterprise plan. The Plugin API does not, so a designer
+can export the file's variables once with the bundled development plugin:
+
+1. In the Figma desktop app: **Plugins → Development → Import plugin from manifest…** and pick
+   `figma-plugin/export-variables/manifest.json`.
+2. Run **Framelink: Export Variables** in the design file and download `figma-variables.json`.
+3. Point the server at it with `FIGMA_VARIABLES_FILE` (or `--variables-file`).
+
+Nodes then carry `vars` (property → token name) and `modes` (collection → mode), and the
+`VARIABLES` section lists each token's value per mode. Without a lookup, token bindings are
+omitted and `NOTES` says how many and why; resolved values stay exact either way. Variables
+from a library are named by an export made inside the library file.
+
 ## Star History
 
 <a href="https://star-history.com/#GLips/Figma-Context-MCP"><img src="https://api.star-history.com/svg?repos=GLips/Figma-Context-MCP&type=Date" alt="Star History Chart" width="600" /></a>

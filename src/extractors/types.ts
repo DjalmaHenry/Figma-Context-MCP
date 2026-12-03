@@ -8,6 +8,12 @@ import type {
   SimplifiedComponentSetDefinition,
   SimplifiedPropertyDefinition,
 } from "~/transformers/component.js";
+import type { SimplifiedInteraction } from "~/transformers/interactions.js";
+import type {
+  SimplifiedVariable,
+  VariableBindings,
+  VariableLookup,
+} from "~/transformers/variables.js";
 
 export type StyleTypes =
   | SimplifiedTextStyle
@@ -87,6 +93,14 @@ export interface TraversalOptions {
    * creates its own internal counter.
    */
   nodeCounter?: NodeCounter;
+  /**
+   * Names for the variable ids the walk records. Applied between the walk and
+   * the finalize pass: element dedup hashes node bodies, so names must be in
+   * place (and unresolvable bindings gone) before hashing, or bodies that end
+   * up identical would hash apart. Omitted → every binding is dropped as
+   * unresolved and noted.
+   */
+  variables?: { lookup?: VariableLookup; problems: string[] };
 }
 
 /**
@@ -115,6 +129,17 @@ export interface SimplifiedDesign {
    * a compact `template` reference. Empty when nothing repeats.
    */
   elements: Record<string, ElementBody>;
+  /**
+   * Definitions of the variables referenced by `vars` fields, keyed by the same
+   * name. Absent when names couldn't be resolved (see `notes`).
+   */
+  variables?: Record<string, SimplifiedVariable>;
+  /** Prototype destination node id → frame name, for every `interactions[].to`. */
+  prototypeDestinations?: Record<string, string>;
+  /** Prototype flows declared on the fetched pages (only present for whole-file fetches). */
+  flows?: { name: string; startNodeId: string }[];
+  /** Caveats about this payload the consumer must know (missing data, truncation). */
+  notes?: string[];
 }
 
 /**
@@ -160,6 +185,28 @@ export interface SimplifiedNode {
   effects?: string | SimplifiedEffects;
   opacity?: number;
   borderRadius?: string;
+  // CSS `transform: rotate()` value. Figma rotates counter-clockwise and CSS
+  // clockwise, so the sign is already flipped. Note the node's emitted
+  // width/height come from its axis-aligned bounding box, i.e. after rotation.
+  rotate?: string;
+  // The element's own width x height before rotation. The layout's dimensions
+  // and position describe the rotated bounding box, so build an element of
+  // this size, center it in that box, and apply `rotate`.
+  unrotatedSize?: string;
+  // CSS mix-blend-mode, emitted only for non-default layer blending.
+  blendMode?: string;
+  // The node masks its following siblings (Figma mask layer).
+  mask?: boolean;
+  // Design tokens bound to this node's properties: property → variable name.
+  vars?: VariableBindings;
+  // Variable modes this node pins for its subtree: collection → mode (e.g.
+  // {"Theme": "Dark"}). Tokens inside resolve to that mode's values.
+  modes?: Record<string, string>;
+  // Dev Mode handoff status ("ready_for_dev", "completed"), optionally
+  // followed by the designer's note.
+  devStatus?: string;
+  // Prototype wires starting at this node.
+  interactions?: SimplifiedInteraction[];
   // layout & alignment
   layout?: string | SimplifiedLayout;
   componentId?: string;

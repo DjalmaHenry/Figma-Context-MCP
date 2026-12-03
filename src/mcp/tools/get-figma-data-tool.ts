@@ -109,7 +109,11 @@ async function getFigmaData(
 export const getFigmaDataTool = {
   name: "get_figma_data",
   description:
-    "Get comprehensive Figma file data including layout, content, visuals, and component information",
+    "Get exact implementation data for a Figma frame or node: layout (flex/grid, sizes, min/max, " +
+    "padding, gap, constraints, sticky/fixed), text styles, fills, strokes, effects, design tokens " +
+    "(variables bound to each property, with per-mode values), components with variants, Dev Mode " +
+    "status and prototype interactions (click/hover targets and transitions). Always pass nodeId " +
+    "for a single frame; for a whole file or page, call get_figma_outline first and fetch frame by frame.",
   parametersSchema,
   handler: getFigmaData,
 } as const;

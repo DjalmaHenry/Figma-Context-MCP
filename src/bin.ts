@@ -46,6 +46,21 @@ const argv = cli({
       description:
         "Base directory for image downloads. The download tool will only write files within this directory. Defaults to the current working directory.",
     },
+    variablesFile: {
+      type: String,
+      description:
+        "JSON file with the file's variable definitions (REST /variables/local shape or a flat id→name map). Resolves design-token names when the variables API is unavailable (non-Enterprise plans).",
+    },
+    resolveReferences: {
+      type: Boolean,
+      description:
+        "Spend extra Figma API calls to name variables (variables API), variant axes of component sets outside the fetched node, and prototype destinations. Off by default: each call uses the same per-seat quota as design fetches.",
+    },
+    cacheTtl: {
+      type: Number,
+      description:
+        "Cache design responses on disk (~/.cache/framelink-mcp) for this many minutes; on a 429 rate limit, serve the cached copy regardless of age. Default 0 (off).",
+    },
     proxy: {
       type: String,
       description:

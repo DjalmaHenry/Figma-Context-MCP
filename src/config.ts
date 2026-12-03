@@ -1,6 +1,6 @@
 import { config as loadEnv } from "dotenv";
 import { resolve as resolvePath } from "path";
-import type { FigmaAuthOptions } from "./services/figma.js";
+import type { FigmaAuthOptions, FigmaServiceOptions } from "./services/figma.js";
 import { resolveTelemetryEnabled } from "./telemetry/index.js";
 import { VALID_OUTPUT_FORMATS, isOutputFormat, type OutputFormat } from "./utils/serialize.js";
 
@@ -21,6 +21,9 @@ export interface ServerFlags {
   format?: string;
   skipImageDownloads?: boolean;
   imageDir?: string;
+  variablesFile?: string;
+  resolveReferences?: boolean;
+  cacheTtl?: number;
   proxy?: string;
   stdio?: boolean;
   noTelemetry?: boolean;
@@ -34,6 +37,7 @@ export interface ServerConfig {
   outputFormat: OutputFormat;
   skipImageDownloads: boolean;
   imageDir: string;
+  figma: FigmaServiceOptions;
   isStdioMode: boolean;
   noTelemetry: boolean;
   configSources: Record<string, Source>;
@@ -136,6 +140,42 @@ export function requireGlobalCredentials(auth: FigmaAuthOptions): void {
   );
 }
 
+/**
+ * Options that shape how FigmaService spends API quota and where it finds
+ * variable names. Shared by the server and the `fetch` CLI so both read the
+ * same flags and env vars.
+ */
+export function resolveFigmaServiceOptions(flags: {
+  variablesFile?: string;
+  resolveReferences?: boolean;
+  cacheTtl?: number;
+}): { options: FigmaServiceOptions; sources: Record<string, Source> } {
+  const envVariablesFile = envStr("FIGMA_VARIABLES_FILE");
+  const variablesFile = resolve(
+    flags.variablesFile ? resolvePath(flags.variablesFile) : undefined,
+    envVariablesFile ? resolvePath(envVariablesFile) : undefined,
+    undefined,
+  );
+  const resolveReferences = resolve(
+    flags.resolveReferences,
+    envBool("FRAMELINK_RESOLVE_REFERENCES"),
+    false,
+  );
+  const cacheTtlMinutes = resolve(flags.cacheTtl, envInt("FRAMELINK_CACHE_TTL"), 0);
+  return {
+    options: {
+      variablesFile: variablesFile.value,
+      resolveReferences: resolveReferences.value,
+      cacheTtlMinutes: cacheTtlMinutes.value,
+    },
+    sources: {
+      variablesFile: variablesFile.source,
+      resolveReferences: resolveReferences.source,
+      cacheTtlMinutes: cacheTtlMinutes.source,
+    },
+  };
+}
+
 export function getServerConfig(flags: ServerFlags): ServerConfig {
   // Load .env before resolving env-backed values
   const envFilePath = loadEnvFile(flags.env);
@@ -160,6 +200,8 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
     envImageDir ? resolvePath(envImageDir) : undefined,
     process.cwd(),
   );
+
+  const figma = resolveFigmaServiceOptions(flags);
 
   // Only resolve explicit proxy config here. Standard env vars (HTTPS_PROXY, HTTP_PROXY,
   // NO_PROXY) are handled by undici's EnvHttpProxyAgent at the dispatcher level, which
@@ -193,6 +235,9 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
     outputFormat: outputFormat.source,
     skipImageDownloads: skipImageDownloads.source,
     imageDir: imageDir.source,
+    variablesFile: figma.sources.variablesFile,
+    resolveReferences: figma.sources.resolveReferences,
+    cacheTtl: figma.sources.cacheTtlMinutes,
     telemetry: telemetrySource,
   };
 
@@ -220,6 +265,15 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
       `- SKIP_IMAGE_DOWNLOADS: ${skipImageDownloads.value} (source: ${configSources.skipImageDownloads})`,
     );
     console.log(`- IMAGE_DIR: ${imageDir.value} (source: ${configSources.imageDir})`);
+    console.log(
+      `- FIGMA_VARIABLES_FILE: ${figma.options.variablesFile ?? "none"} (source: ${configSources.variablesFile})`,
+    );
+    console.log(
+      `- FRAMELINK_RESOLVE_REFERENCES: ${figma.options.resolveReferences} (source: ${configSources.resolveReferences})`,
+    );
+    console.log(
+      `- FRAMELINK_CACHE_TTL: ${figma.options.cacheTtlMinutes || "off"} (source: ${configSources.cacheTtl})`,
+    );
     const telemetryEnabled = resolveTelemetryEnabled(noTelemetry);
     console.log(
       `- TELEMETRY: ${telemetryEnabled ? "enabled" : "disabled"} (source: ${configSources.telemetry})`,
@@ -235,6 +289,7 @@ export function getServerConfig(flags: ServerFlags): ServerConfig {
     outputFormat: outputFormat.value,
     skipImageDownloads: skipImageDownloads.value,
     imageDir: imageDir.value,
+    figma: figma.options,
     isStdioMode,
     noTelemetry,
     configSources,

@@ -1,8 +1,13 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type {
+  GetLocalVariablesResponse,
   GetImagesResponse,
   GetFileResponse,
   GetFileNodesResponse,
   GetImageFillsResponse,
+  Node as FigmaDocumentNode,
   Transform,
 } from "@figma/rest-api-spec";
 import { downloadAndProcessImage, type ImageProcessingResult } from "~/utils/image-processing.js";
@@ -10,11 +15,54 @@ import { Logger, writeLogs } from "~/utils/logger.js";
 import { fetchJSON } from "~/utils/fetch-json.js";
 import { getErrorMeta } from "~/utils/error-meta.js";
 import { buildForbiddenMessage, buildRateLimitMessage } from "./errors/index.js";
+import { parseVariableLookup, type VariableLookup } from "~/transformers/variables.js";
+import { ResponseCache } from "./response-cache.js";
 
 export type FigmaAuthOptions = {
   figmaApiKey: string;
   figmaOAuthToken: string;
   useOAuth: boolean;
+};
+
+export type FigmaServiceOptions = {
+  /**
+   * JSON file with variable definitions, for accounts where the variables API
+   * is unavailable (it requires a Figma Enterprise plan). Consulted before the
+   * API, so a team can also use it to pin names for library variables.
+   */
+  variablesFile?: string;
+  /**
+   * Spend extra API calls to name what a fetch references but doesn't contain:
+   * variable names via the variables API, variant axes of component sets
+   * defined elsewhere, and prototype destination names. Off by default because
+   * each call draws from the same per-seat budget as the design fetch itself.
+   */
+  resolveReferences?: boolean;
+  /** Serve repeated design reads from disk for this long. 0/undefined disables the cache. */
+  cacheTtlMinutes?: number;
+  cacheDir?: string;
+};
+
+/** Raw response plus where it came from, so the payload can state its age. */
+export type RawResponse<T> = {
+  data: T;
+  rawSize: number;
+  /** Set when served from the disk cache: when it was originally fetched. */
+  cachedAt?: number;
+  /** Served from cache past its TTL because the API answered 429. */
+  stale?: boolean;
+};
+
+/**
+ * Variable names for one file. `problems` says why some or all names may be
+ * missing, so the payload can explain dropped token bindings instead of
+ * silently looking token-free.
+ */
+export type VariableLookupResult = {
+  lookup?: VariableLookup;
+  problems: string[];
+  /** The failure may not repeat (429, network), so the result must not be memoized. */
+  transient?: boolean;
 };
 
 type SvgOptions = {
@@ -28,11 +76,58 @@ export class FigmaService {
   private readonly oauthToken: string;
   private readonly useOAuth: boolean;
   private readonly baseUrl = "https://api.figma.com/v1";
+  private readonly variablesFile?: string;
+  // Per-file, per-instance memo (stdio keeps one instance for the process; HTTP
+  // builds one per request, where only the disk cache spares repeat calls).
+  // Variable definitions change rarely relative to how often an agent
+  // re-fetches frames of the same file, and a 403 is a property of the plan.
+  private readonly variableLookups = new Map<string, Promise<VariableLookupResult>>();
+  private fileVariables?: Promise<VariableLookup>;
+  private readonly cache?: ResponseCache;
+  readonly resolveReferences: boolean;
 
-  constructor({ figmaApiKey, figmaOAuthToken, useOAuth }: FigmaAuthOptions) {
+  constructor(
+    { figmaApiKey, figmaOAuthToken, useOAuth }: FigmaAuthOptions,
+    {
+      variablesFile,
+      resolveReferences = false,
+      cacheTtlMinutes,
+      cacheDir = join(homedir(), ".cache", "framelink-mcp"),
+    }: FigmaServiceOptions = {},
+  ) {
     this.apiKey = figmaApiKey || "";
     this.oauthToken = figmaOAuthToken || "";
     this.useOAuth = !!useOAuth && !!this.oauthToken;
+    this.variablesFile = variablesFile;
+    this.resolveReferences = resolveReferences;
+    if (cacheTtlMinutes && cacheTtlMinutes > 0) {
+      this.cache = new ResponseCache(cacheDir, cacheTtlMinutes * 60_000);
+    }
+  }
+
+  /**
+   * Design-data GET through the disk cache (when enabled): fresh entries skip
+   * the network; a 429 falls back to any cached copy, however old, marked
+   * stale. Without a cache this is requestWithSize.
+   */
+  private async cachedRequest<T>(endpoint: string): Promise<RawResponse<T>> {
+    if (!this.cache) return this.requestWithSize<T>(endpoint);
+    const scope = this.useOAuth ? this.oauthToken : this.apiKey;
+    const fresh = await this.cache.get<T>(endpoint, scope, "fresh");
+    if (fresh) return { data: fresh.data, rawSize: fresh.rawSize, cachedAt: fresh.fetchedAt };
+    try {
+      const result = await this.requestWithSize<T>(endpoint);
+      await this.cache.set(endpoint, scope, result.data, result.rawSize);
+      return result;
+    } catch (error) {
+      if (getErrorMeta(error).http_status !== 429) throw error;
+      const stale = await this.cache.get<T>(endpoint, scope, "any");
+      if (!stale) throw error;
+      Logger.log(
+        `Rate limited; serving cached ${endpoint} from ${new Date(stale.fetchedAt).toISOString()}`,
+      );
+      return { data: stale.data, rawSize: stale.rawSize, cachedAt: stale.fetchedAt, stale: true };
+    }
   }
 
   private getAuthHeaders(): Record<string, string> {
@@ -306,14 +401,11 @@ export class FigmaService {
    * Returns the parsed body alongside the raw body size in bytes so callers
    * can record payload size in telemetry.
    */
-  async getRawFile(
-    fileKey: string,
-    depth?: number | null,
-  ): Promise<{ data: GetFileResponse; rawSize: number }> {
+  async getRawFile(fileKey: string, depth?: number | null): Promise<RawResponse<GetFileResponse>> {
     const endpoint = `/files/${fileKey}${depth ? `?depth=${depth}` : ""}`;
     Logger.log(`Retrieving raw Figma file: ${fileKey} (depth: ${depth ?? "default"})`);
 
-    const result = await this.requestWithSize<GetFileResponse>(endpoint);
+    const result = await this.cachedRequest<GetFileResponse>(endpoint);
     writeLogs("figma-raw.json", result.data);
 
     return result;
@@ -329,15 +421,112 @@ export class FigmaService {
     fileKey: string,
     nodeId: string,
     depth?: number | null,
-  ): Promise<{ data: GetFileNodesResponse; rawSize: number }> {
+  ): Promise<RawResponse<GetFileNodesResponse>> {
     const endpoint = `/files/${fileKey}/nodes?ids=${nodeId}${depth ? `&depth=${depth}` : ""}`;
     Logger.log(
       `Retrieving raw Figma node: ${nodeId} from ${fileKey} (depth: ${depth ?? "default"})`,
     );
 
-    const result = await this.requestWithSize<GetFileNodesResponse>(endpoint);
+    const result = await this.cachedRequest<GetFileNodesResponse>(endpoint);
     writeLogs("figma-raw.json", result.data);
 
     return result;
+  }
+
+  /**
+   * Resolve variable ids to names for a file: the local variables API first
+   * (covers local and library variables the file uses), merged over the
+   * optional variables file. Never throws — missing token names degrade the
+   * payload, they must not fail the design fetch.
+   */
+  getVariableLookup(fileKey: string): Promise<VariableLookupResult> {
+    let pending = this.variableLookups.get(fileKey);
+    if (!pending) {
+      pending = this.loadVariableLookup(fileKey);
+      this.variableLookups.set(fileKey, pending);
+      // Keep plan-level answers (success, 403) but not transient failures: a
+      // rate limit or network blip must not hide token names until restart.
+      void pending.then((result) => {
+        if (result.transient) this.variableLookups.delete(fileKey);
+      });
+    }
+    return pending;
+  }
+
+  private async loadVariableLookup(fileKey: string): Promise<VariableLookupResult> {
+    const problems: string[] = [];
+    let fromFile: VariableLookup | undefined;
+    if (this.variablesFile) {
+      try {
+        this.fileVariables ??= readFile(this.variablesFile, "utf8").then((text) =>
+          parseVariableLookup(JSON.parse(text)),
+        );
+        fromFile = await this.fileVariables;
+      } catch (error) {
+        this.fileVariables = undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        problems.push(`FIGMA_VARIABLES_FILE could not be read (${message})`);
+      }
+    }
+
+    try {
+      if (!this.resolveReferences) {
+        if (!fromFile) {
+          problems.push(
+            "no FIGMA_VARIABLES_FILE is set and the variables API is not queried (FRAMELINK_RESOLVE_REFERENCES is off)",
+          );
+        }
+        return { lookup: fromFile, problems };
+      }
+      const { data: response } = await this.cachedRequest<GetLocalVariablesResponse>(
+        `/files/${fileKey}/variables/local`,
+      );
+      const { variables, variableCollections } = response.meta;
+      return {
+        lookup: {
+          variables: { ...fromFile?.variables, ...variables },
+          collections: { ...fromFile?.collections, ...variableCollections },
+        },
+        problems,
+      };
+    } catch (error) {
+      // Expected on non-Enterprise plans; the variables file is the fallback,
+      // so the API failure only matters when there is no file.
+      const status = getErrorMeta(error).http_status;
+      if (!fromFile) {
+        problems.push(
+          status === 403
+            ? "the variables API needs a Figma Enterprise plan and a token with the file_variables:read scope (HTTP 403)"
+            : `the variables API call failed (${status ? `HTTP ${status}` : "network error"})`,
+        );
+      }
+      return { lookup: fromFile, problems, transient: status !== 403 };
+    }
+  }
+
+  /**
+   * Nodes referenced by — but outside — the fetched subtree: prototype
+   * destinations on other screens, and the component sets whose variant axes
+   * the fetched instances use. depth=1 is the shallowest the nodes endpoint
+   * returns; callers read only the root node's own fields. Best effort: on
+   * failure returns undefined, which callers must not read as "these nodes
+   * don't exist".
+   */
+  async getShallowNodes(
+    fileKey: string,
+    nodeIds: string[],
+  ): Promise<Record<string, FigmaDocumentNode | undefined> | undefined> {
+    if (nodeIds.length === 0) return {};
+    try {
+      const { data: response } = await this.cachedRequest<GetFileNodesResponse>(
+        `/files/${fileKey}/nodes?ids=${nodeIds.join(",")}&depth=1`,
+      );
+      return Object.fromEntries(
+        Object.entries(response.nodes).map(([id, entry]) => [id, entry?.document]),
+      );
+    } catch (error) {
+      Logger.log(`Could not fetch referenced nodes: ${String(error)}`);
+      return undefined;
+    }
   }
 }

@@ -33,7 +33,27 @@ export interface SimplifiedLayout {
     width?: number;
     height?: number;
     aspectRatio?: number;
+    // Auto-layout min/max constraints. These are design intent that the bounding
+    // box can't reveal: a button that is 50px tall only because of minHeight
+    // renders 22px tall in CSS without it.
+    minWidth?: number;
+    maxWidth?: number;
+    minHeight?: number;
+    maxHeight?: number;
   };
+  // Resize behavior of a child placed outside auto-layout flow. Only
+  // non-default values are emitted (Figma's default is left/top, which is what
+  // plain `top`/`left` absolute positioning already produces).
+  constraints?: {
+    horizontal?: "right" | "center" | "left-right" | "scale";
+    vertical?: "bottom" | "center" | "top-bottom" | "scale";
+  };
+  // Prototype scroll behavior: "fixed" stays put while the frame scrolls
+  // (position: fixed), "sticky" scrolls until it hits the edge (position: sticky).
+  scrollBehavior?: "fixed" | "sticky";
+  // Emitted only when the frame clips AND some child actually extends past its
+  // bounds — clipping with nothing to clip is noise.
+  overflow?: "hidden";
   // The size the requested root was designed at, surfaced as a non-binding
   // reference (not a hard width/height). The root's own dimensions are
   // "contextual" — it fills whatever it's placed in — but absolutely-positioned

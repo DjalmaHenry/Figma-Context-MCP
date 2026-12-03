@@ -17,6 +17,8 @@ export {
   textExtractor,
   visualsExtractor,
   componentExtractor,
+  variablesExtractor,
+  handoffExtractor,
   allExtractors,
   layoutAndText,
   contentOnly,

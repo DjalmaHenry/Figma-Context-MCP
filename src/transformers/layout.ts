@@ -1,6 +1,10 @@
-import { isInAutoLayoutFlow, isFrame, isLayout, isRectangle } from "~/utils/identity.js";
-import type { Node as FigmaDocumentNode, HasLayoutTrait } from "@figma/rest-api-spec";
-import { generateCSSShorthand, pixelRound } from "~/utils/common.js";
+import { hasValue, isInAutoLayoutFlow, isFrame, isLayout, isRectangle } from "~/utils/identity.js";
+import type {
+  Node as FigmaDocumentNode,
+  HasLayoutTrait,
+  LayoutConstraint,
+} from "@figma/rest-api-spec";
+import { generateCSSShorthand, isVisible, pixelRound } from "~/utils/common.js";
 import {
   convertSelfAlign,
   convertSizing,
@@ -46,6 +50,7 @@ function buildSimplifiedFrameValues(n: FigmaDocumentNode): SimplifiedLayout | { 
   if (n.overflowDirection?.includes("HORIZONTAL")) overflowScroll.push("x");
   if (n.overflowDirection?.includes("VERTICAL")) overflowScroll.push("y");
   if (overflowScroll.length > 0) frameValues.overflowScroll = overflowScroll;
+  else if (n.clipsContent && hasOverflowingChild(n)) frameValues.overflow = "hidden";
 
   const { mode } = frameValues;
   if (mode === "none") {
@@ -103,6 +108,9 @@ function buildSimplifiedLayoutValues(
 
   const layoutValues: SimplifiedLayout = { mode };
 
+  if (n.scrollBehavior === "FIXED") layoutValues.scrollBehavior = "fixed";
+  if (n.scrollBehavior === "STICKY_SCROLLS") layoutValues.scrollBehavior = "sticky";
+
   layoutValues.sizing = {
     horizontal: convertSizing(n.layoutSizingHorizontal),
     vertical: convertSizing(n.layoutSizingVertical),
@@ -137,6 +145,8 @@ function buildSimplifiedLayoutValues(
         y: pixelRound(n.absoluteBoundingBox.y - parent.absoluteBoundingBox.y),
       };
     }
+    const constraints = simplifyConstraints(n.constraints);
+    if (constraints) layoutValues.constraints = constraints;
   }
 
   // Grid child properties: positioning, spans, alignment, and z-order
@@ -178,5 +188,52 @@ function buildSimplifiedLayoutValues(
     }
   }
 
+  // Min/max apply to the root too: unlike its FIXED size, they are authored.
+  const limits = {
+    minWidth: n.minWidth,
+    maxWidth: n.maxWidth,
+    minHeight: n.minHeight,
+    maxHeight: n.maxHeight,
+  };
+  for (const [key, value] of Object.entries(limits)) {
+    if (typeof value === "number" && value > 0) {
+      layoutValues.dimensions = { ...layoutValues.dimensions, [key]: pixelRound(value) };
+    }
+  }
+
   return layoutValues;
+}
+
+function simplifyConstraints(
+  constraints: LayoutConstraint | undefined,
+): SimplifiedLayout["constraints"] {
+  if (!constraints) return undefined;
+  const result: NonNullable<SimplifiedLayout["constraints"]> = {};
+  const toCss = (v: string) => v.toLowerCase().replace("_", "-");
+  if (constraints.horizontal !== "LEFT") {
+    result.horizontal = toCss(constraints.horizontal) as typeof result.horizontal;
+  }
+  if (constraints.vertical !== "TOP") {
+    result.vertical = toCss(constraints.vertical) as typeof result.vertical;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+// Sub-pixel tolerance: Figma bounding boxes carry float noise, and a child
+// that is 0.01px past the edge is not content anyone expects clipped.
+const OVERFLOW_TOLERANCE = 0.5;
+
+function hasOverflowingChild(n: FigmaDocumentNode): boolean {
+  if (!isRectangle("absoluteBoundingBox", n) || !hasValue("children", n)) return false;
+  const box = n.absoluteBoundingBox;
+  return n.children.some((child) => {
+    if (!isVisible(child) || !isRectangle("absoluteBoundingBox", child)) return false;
+    const c = child.absoluteBoundingBox;
+    return (
+      c.x < box.x - OVERFLOW_TOLERANCE ||
+      c.y < box.y - OVERFLOW_TOLERANCE ||
+      c.x + c.width > box.x + box.width + OVERFLOW_TOLERANCE ||
+      c.y + c.height > box.y + box.height + OVERFLOW_TOLERANCE
+    );
+  });
 }

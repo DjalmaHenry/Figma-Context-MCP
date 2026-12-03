@@ -1,5 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { FigmaService, type FigmaAuthOptions } from "../services/figma.js";
+import {
+  FigmaService,
+  type FigmaAuthOptions,
+  type FigmaServiceOptions,
+} from "../services/figma.js";
 import { Logger } from "../utils/logger.js";
 import { authMode, type AuthMode, type ClientInfo, type Transport } from "~/telemetry/index.js";
 import type { OutputFormat } from "~/utils/serialize.js";
@@ -8,8 +12,10 @@ import type { ToolExtra } from "./progress.js";
 import {
   downloadFigmaImagesTool,
   getFigmaDataTool,
+  getFigmaOutlineTool,
   type DownloadImagesParams,
   type GetFigmaDataParams,
+  type GetFigmaOutlineParams,
 } from "./tools/index.js";
 
 const serverInfo = {
@@ -19,6 +25,21 @@ const serverInfo = {
     "Gives AI coding agents access to Figma design data, providing layout, styling, and content information for implementing designs.",
 };
 
+// Sent to the client at initialize; Claude Code puts it in the model's context.
+// It carries the workflow that tool descriptions alone can't: which tool to call
+// first, how to scope fetches, and how to read fields whose meaning isn't
+// obvious from their names.
+const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
+1. Given a URL with node-id, call get_figma_data with that fileKey and nodeId (node-id "1-6" → "1:6"). Given a file or page URL without a frame, call get_figma_outline first and fetch one frame at a time — whole-page payloads lose precision and may exceed the tool-result limit.
+2. Treat get_figma_data values as exact: px sizes, gaps, paddings, colors and text styles are the design's own numbers. Do not round or substitute.
+3. layout.dimensions.minWidth/maxWidth/minHeight/maxHeight are authored constraints; apply them as CSS min-/max- properties.
+4. vars maps a property to the design token (Figma variable) bound to it; VARIABLES lists each token's value per mode (e.g. Light/Dark). Prefer emitting tokens as CSS custom properties over hardcoding the resolved values.
+5. interactions are prototype wires: on (trigger), do (navigate/overlay/swap/back/open_url…), to (destination node id; its name is in PROTOTYPE_DESTINATIONS). Implement them as routes/handlers, and fetch a destination with get_figma_data(nodeId=to) to build the next screen.
+6. componentId points into COMPONENTS; COMPONENT_SETS hold variant axes (propertyDefinitions with type variant and options) — model them as component props.
+7. template=EL-… nodes share the body in ELEMENTS; GLOBAL_VARS holds styles used 2+ times.
+8. Read NOTES first: they say what data is missing and why.
+9. For images and icons, call download_figma_images with the imageRef / node ids from the data. Compare your result against a PNG render of the frame when possible.`;
+
 type ServerTransport = Extract<Transport, "stdio" | "http">;
 
 export type CreateServerOptions = {
@@ -26,14 +47,21 @@ export type CreateServerOptions = {
   outputFormat?: OutputFormat;
   skipImageDownloads?: boolean;
   imageDir?: string;
+  figma?: FigmaServiceOptions;
 };
 
 function createServer(
   authOptions: FigmaAuthOptions,
-  { transport, outputFormat = "tree", skipImageDownloads = false, imageDir }: CreateServerOptions,
+  {
+    transport,
+    outputFormat = "tree",
+    skipImageDownloads = false,
+    imageDir,
+    figma,
+  }: CreateServerOptions,
 ) {
-  const server = new McpServer(serverInfo);
-  const figmaService = new FigmaService(authOptions);
+  const server = new McpServer(serverInfo, { instructions: SERVER_INSTRUCTIONS });
+  const figmaService = new FigmaService(authOptions, figma);
   const mode = authMode(authOptions);
 
   const getClientInfo = (): ClientInfo | undefined => {
@@ -95,6 +123,17 @@ function registerTools(
         options.getClientInfo(),
         extra,
       ),
+  );
+
+  server.registerTool(
+    getFigmaOutlineTool.name,
+    {
+      title: "Get Figma Outline",
+      description: getFigmaOutlineTool.description,
+      inputSchema: getFigmaOutlineTool.parametersSchema,
+      annotations: { readOnlyHint: true },
+    },
+    (params: GetFigmaOutlineParams) => getFigmaOutlineTool.handler(params, figmaService),
   );
 
   if (!options.skipImageDownloads) {

@@ -1,10 +1,13 @@
 import type { GetFileResponse, GetFileNodesResponse } from "@figma/rest-api-spec";
-import { FigmaService } from "~/services/figma.js";
+import { FigmaService, type RawResponse } from "~/services/figma.js";
 import {
   simplifyRawFigmaObject,
   allExtractors,
   collapseSvgContainers,
+  designBodies,
 } from "~/extractors/index.js";
+import type { SimplifiedDesign } from "~/extractors/types.js";
+import { simplifyPropertyDefinitions } from "~/transformers/component.js";
 import { writeLogs } from "~/utils/logger.js";
 import { serializeResult, type OutputFormat } from "~/utils/serialize.js";
 import { wrapForSerialization } from "~/utils/serializable-design.js";
@@ -86,7 +89,7 @@ export async function getFigmaData(
 
   try {
     await hooks.onFetchStart?.();
-    let rawResult: { data: GetFileResponse | GetFileNodesResponse; rawSize: number };
+    let rawResult: RawResponse<GetFileResponse | GetFileNodesResponse>;
     const fetchStart = Date.now();
     try {
       if (nodeId) {
@@ -107,10 +110,14 @@ export async function getFigmaData(
     let simplifiedDesign;
     const simplifyStart = Date.now();
     try {
+      // Cached per file. Costs an API call only with resolveReferences on;
+      // otherwise it reads FIGMA_VARIABLES_FILE or returns why names are missing.
+      const variables = await figmaService.getVariableLookup(fileKey);
       simplifiedDesign = await simplifyRawFigmaObject(rawApiResponse, allExtractors, {
         maxDepth: depth,
         afterChildren: collapseSvgContainers,
         nodeCounter,
+        variables,
       });
     } catch (error) {
       tagError(error, { phase: "simplify" });
@@ -118,6 +125,17 @@ export async function getFigmaData(
       await hooks.onSimplifyComplete?.();
     }
     const simplifyMs = Date.now() - simplifyStart;
+
+    await resolveDesignReferences(figmaService, fileKey, simplifiedDesign);
+    if (rawResult.cachedAt) {
+      const fetched = new Date(rawResult.cachedAt).toISOString();
+      simplifiedDesign.notes = [
+        rawResult.stale
+          ? `Figma API is rate-limited (429): this is a cached copy fetched ${fetched}, past its TTL. Recent design edits may be missing.`
+          : `Served from the local cache (fetched ${fetched}, FRAMELINK_CACHE_TTL).`,
+        ...(simplifiedDesign.notes ?? []),
+      ];
+    }
 
     writeLogs("figma-simplified.json", simplifiedDesign);
 
@@ -131,6 +149,11 @@ export async function getFigmaData(
     let formatted: string;
     try {
       formatted = serializeResult(wrapForSerialization(simplifiedDesign), outputFormat);
+      const sizeNote = oversizeNote(simplifiedDesign, formatted.length);
+      if (sizeNote && outputFormat !== "json") {
+        simplifiedDesign.notes = [...(simplifiedDesign.notes ?? []), sizeNote];
+        formatted = serializeResult(wrapForSerialization(simplifiedDesign), outputFormat);
+      }
     } catch (error) {
       tagError(error, { phase: "serialize" });
     }
@@ -175,4 +198,100 @@ export async function getFigmaData(
       }
     }
   }
+}
+
+/**
+ * Fill in what the pure extraction pass leaves as ids because naming them
+ * needs the API: names of prototype destinations outside the fetched
+ * subtree, and the property definitions
+ * (variant axes and their options) of component sets that live elsewhere in
+ * the file — fetching one screen almost never includes the design-system page
+ * where its component sets are defined. All best effort: they enrich the
+ * payload and never fail the fetch.
+ */
+async function resolveDesignReferences(
+  figmaService: FigmaService,
+  fileKey: string,
+  design: SimplifiedDesign,
+): Promise<void> {
+  const bodies = [...designBodies(design)];
+  const notes: string[] = [];
+
+  const known = design.prototypeDestinations ?? {};
+  const missingDestinations = new Set<string>();
+  for (const body of bodies) {
+    for (const interaction of body.interactions ?? []) {
+      if (interaction.to && !known[interaction.to]) missingDestinations.add(interaction.to);
+    }
+  }
+
+  // Standalone components are skipped: their definitions sit on the component
+  // node itself, which is in the payload whenever its properties matter.
+  const undefinedSets = Object.values(design.componentSets).filter(
+    (set) => !set.propertyDefinitions,
+  );
+
+  const referenced = figmaService.resolveReferences
+    ? [...missingDestinations, ...undefinedSets.map(({ id }) => id)]
+    : [];
+
+  const referencedNodes = referenced.length
+    ? await figmaService.getShallowNodes(fileKey, referenced)
+    : undefined;
+
+  for (const set of undefinedSets) {
+    const node = referencedNodes?.[set.id];
+    if (node && "componentPropertyDefinitions" in node && node.componentPropertyDefinitions) {
+      const props = simplifyPropertyDefinitions(node.componentPropertyDefinitions);
+      if (Object.keys(props).length) {
+        set.propertyDefinitions = props;
+        delete set.variants;
+      }
+    }
+  }
+
+  if (missingDestinations.size && !figmaService.resolveReferences) {
+    notes.push(
+      `${missingDestinations.size} prototype destinations are outside this node and unnamed ` +
+        `(FRAMELINK_RESOLVE_REFERENCES is off to save API quota); get_figma_outline lists the file's screens by id.`,
+    );
+  } else if (missingDestinations.size && referencedNodes) {
+    const destinations = { ...known };
+    const unnamed: string[] = [];
+    for (const id of missingDestinations) {
+      const node = referencedNodes[id];
+      if (node) destinations[id] = node.name;
+      else unnamed.push(id);
+    }
+    design.prototypeDestinations = destinations;
+    if (unnamed.length) {
+      notes.push(
+        `Prototype destinations not found in the file (deleted frames or broken links): ${unnamed.join(", ")}.`,
+      );
+    }
+  } else if (missingDestinations.size) {
+    notes.push(
+      `Could not look up the names of prototype destinations outside this node: ${[...missingDestinations].join(", ")}.`,
+    );
+  }
+
+  if (notes.length) design.notes = [...(design.notes ?? []), ...notes];
+}
+
+// Claude Code spills MCP results above ~25k tokens to a file the agent then
+// has to page through; ~4 characters per token puts the line near 80k chars.
+// Past it, tell the agent which smaller nodes to fetch instead.
+const OVERSIZE_CHARS = 80_000;
+
+function oversizeNote(design: SimplifiedDesign, length: number): string | undefined {
+  if (length <= OVERSIZE_CHARS) return undefined;
+  const root = design.nodes.length === 1 ? design.nodes[0] : undefined;
+  const candidates = (root?.children ?? design.nodes).slice(0, 25);
+  const list = candidates
+    .map((node) => `${node.id}${node.name ? ` "${node.name}"` : ""}`)
+    .join(", ");
+  return (
+    `Large payload (~${Math.round(length / 4000)}k tokens). For precise implementation, ` +
+    `fetch one section at a time with get_figma_data nodeId set to one of: ${list}.`
+  );
 }
