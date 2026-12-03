@@ -182,6 +182,33 @@ describe("extractFromDesign", () => {
     expect(nodes[0].strokeWeight).toBe("2px");
   });
 
+  // Decides whether a border adds to a box's size; guessing wrong shifts every
+  // box below it by the stroke width.
+  it("flags strokes that take layout space, and only those", async () => {
+    const stroke = [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, visible: true }];
+    const inLayout = makeNode({
+      id: "9:3",
+      name: "Timer",
+      type: "FRAME",
+      strokes: stroke,
+      strokeWeight: 1,
+      strokesIncludedInLayout: true,
+    });
+    const overlaid = makeNode({
+      id: "9:4",
+      name: "Card",
+      type: "FRAME",
+      strokes: stroke,
+      strokeWeight: 1,
+      strokesIncludedInLayout: false,
+    });
+
+    const { nodes } = await extractFromDesign([inLayout, overlaid], allExtractors);
+
+    expect(nodes[0].strokesInLayout).toBe(true);
+    expect(nodes[1].strokesInLayout).toBeUndefined();
+  });
+
   it("disambiguates named styles when style names collide", async () => {
     const nodeA = makeNode({
       id: "7:1",

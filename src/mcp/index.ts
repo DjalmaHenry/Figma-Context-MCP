@@ -32,7 +32,7 @@ const serverInfo = {
 const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
 1. Given a URL with node-id, call get_figma_data with that fileKey and nodeId (node-id "1-6" → "1:6"). Given a file or page URL without a frame, call get_figma_outline first and fetch one frame at a time — whole-page payloads lose precision and may exceed the tool-result limit.
 2. Treat get_figma_data values as exact: px sizes, gaps, paddings, colors and text styles are the design's own numbers. Do not round or substitute.
-3. layout.dimensions.minWidth/maxWidth/minHeight/maxHeight are authored constraints; apply them as CSS min-/max- properties.
+3. layout.dimensions.minWidth/maxWidth/minHeight/maxHeight are authored constraints; apply them as CSS min-/max- properties. A stroke takes no space (draw it as an inset box-shadow or outline) unless strokesInLayout is true, where it adds to the size like a CSS border.
 4. vars maps a property to the design token (Figma variable) bound to it; VARIABLES lists each token's value per mode (e.g. Light/Dark). Prefer emitting tokens as CSS custom properties over hardcoding the resolved values.
 5. interactions are prototype wires: on (trigger), do (navigate/overlay/swap/back/open_url…), to (destination node id; its name is in PROTOTYPE_DESTINATIONS). Implement them as routes/handlers, and fetch a destination with get_figma_data(nodeId=to) to build the next screen.
 6. componentId points into COMPONENTS; COMPONENT_SETS hold variant axes (propertyDefinitions with type variant and options) — model them as component props.

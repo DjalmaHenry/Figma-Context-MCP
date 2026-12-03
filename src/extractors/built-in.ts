@@ -203,6 +203,9 @@ export const visualsExtractor: ExtractorFn = (node, result, context) => {
     if (strokes.strokeDashes) result.strokeDashes = strokes.strokeDashes;
     if (strokes.strokeWeights) result.strokeWeights = strokes.strokeWeights;
     if (strokes.strokeAlign) result.strokeAlign = strokes.strokeAlign;
+    if (hasValue("strokesIncludedInLayout", node) && node.strokesIncludedInLayout === true) {
+      result.strokesInLayout = true;
+    }
   }
 
   // effects

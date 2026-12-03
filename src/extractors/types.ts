@@ -182,6 +182,10 @@ export interface SimplifiedNode {
   strokeDashes?: number[];
   strokeWeights?: string;
   strokeAlign?: "INSIDE" | "OUTSIDE" | "CENTER";
+  // Figma's "include strokes in layout": the stroke adds to the node's size
+  // like a CSS border. Absent, the stroke is drawn over the box and takes no
+  // space (an inset box-shadow or outline in CSS).
+  strokesInLayout?: true;
   effects?: string | SimplifiedEffects;
   opacity?: number;
   borderRadius?: string;
