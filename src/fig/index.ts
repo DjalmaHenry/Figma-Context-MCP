@@ -52,6 +52,11 @@ export class FigDocument {
     };
   }
 
+  /** Page names in file order, as the user sees them in Figma's sidebar. */
+  get pageNames(): string[] {
+    return this.scene.pages().map((page) => String(page.name ?? ""));
+  }
+
   getFile(depth: number | null) {
     const ctx = newRestContext();
     const converter = new RestConverter(this.scene, ctx);

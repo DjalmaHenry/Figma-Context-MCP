@@ -174,11 +174,11 @@ const NODES = [
 ];
 
 /** `fig-kiwi`, a version, then the deflated schema and message, each length-prefixed. */
-function figFile(): Uint8Array {
+function figFile(fileKey: string | undefined = FILE_KEY): Uint8Array {
   const schema = parseSchema(SCHEMA);
   const message = compileSchema(schema).encodeMessage({
     type: "NODE_CHANGES",
-    pasteFileKey: FILE_KEY,
+    pasteFileKey: fileKey,
     nodeChanges: NODES,
   });
   const chunks = [deflateRawSync(encodeBinarySchema(schema)), deflateRawSync(message)];
@@ -266,5 +266,18 @@ describe("saved .fig files", () => {
     await service.useFigFile(join(dir, "design.fig"));
     const { origin } = await service.getRawNode(FILE_KEY, "2:1");
     expect(origin).toMatchObject({ kind: "fig", path: join(dir, "design.fig") });
+  });
+
+  // The usual request names screens by page and frame, with no link. Some
+  // saved copies record no file key, and the key handed back must still
+  // address them.
+  it("serves a copy that records no file key when the user gives no link", async () => {
+    const path = join(dir, "unkeyed.fig");
+    await writeFile(path, figFile(undefined));
+    const service = new FigmaService(noAuth, { figFiles: [], pluginPort: 0 });
+
+    const { fileKey } = await service.useFigFile(path);
+    const { origin } = await service.getRawNode(fileKey, "2:1");
+    expect(origin).toMatchObject({ kind: "fig", path });
   });
 });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { FigDocument } from "~/fig/index.js";
@@ -6,6 +7,8 @@ import { Logger } from "~/utils/logger.js";
 export type FigFileMatch = {
   document: FigDocument;
   path: string;
+  /** The key reads address this copy by: its own, or the one it was given. */
+  fileKey: string;
 };
 
 type Entry = {
@@ -26,9 +29,10 @@ type Entry = {
  */
 export class FigFileLibrary {
   private readonly entries = new Map<string, Entry>();
-  // Paths the user tied to a file key. Some saved copies carry no key of
-  // their own and so cannot be matched to a link; when the user points at
-  // one for a given link, that pairing is the only evidence there is.
+  // Keys for copies that record none of their own. Such a copy cannot be
+  // matched to a link, so it takes the link's key when the user ties it to
+  // one, or else a key derived from its path, which the user never sees: the
+  // model reads it from use_fig_file and passes it back to the other tools.
   private readonly assigned = new Map<string, string>();
 
   constructor(private readonly locations: string[]) {}
@@ -53,20 +57,24 @@ export class FigFileLibrary {
         `${path} is a copy of "${document.fileName}" (file key ${document.fileKey}), not of the linked file ${fileKey}.`,
       );
     }
-    if (!document.fileKey && fileKey) this.assigned.set(path, fileKey);
+    let key = document.fileKey;
+    if (!key) {
+      key = fileKey ?? `local${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
+      this.assigned.set(path, key);
+    }
     if (!this.locations.includes(path)) this.locations.push(path);
-    return { document, path };
+    return { document, path, fileKey: key };
   }
 
   async find(fileKey: string): Promise<FigFileMatch | undefined> {
-    let best: (FigFileMatch & { savedAt: number }) | undefined;
+    let best: (Omit<FigFileMatch, "fileKey"> & { savedAt: number }) | undefined;
     for (const path of await this.candidates()) {
       const document = await this.open(path);
       if (!document || (document.fileKey ?? this.assigned.get(path)) !== fileKey) continue;
       const savedAt = Date.parse(document.exportedAt ?? "") || 0;
       if (!best || savedAt > best.savedAt) best = { document, path, savedAt };
     }
-    return best && { document: best.document, path: best.path };
+    return best && { document: best.document, path: best.path, fileKey };
   }
 
   private async candidates(): Promise<string[]> {

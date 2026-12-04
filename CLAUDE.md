@@ -61,7 +61,7 @@ The server supports two transports (configured in `src/server.ts`):
    - `get_figma_outline` — Lists pages, top-level frames/sections, flows (navigation aid for large files)
    - `get_figma_data` — Fetches and simplifies Figma design data
    - `download_figma_images` — Downloads images from Figma
-   - `use_fig_file` — Loads a `.fig` the user sent by path, tied to the link's file key
+   - `use_fig_file` — Loads a `.fig` the user sent by path; returns the key to read it with and its page names
 
    Server-level usage guidance for the model lives in `SERVER_INSTRUCTIONS` (`src/mcp/index.ts`).
 

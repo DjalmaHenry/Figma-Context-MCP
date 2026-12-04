@@ -16,7 +16,7 @@ const parametersSchema = z.object({
     .regex(/^[a-zA-Z0-9]+$/, "File key must be alphanumeric")
     .optional()
     .describe(
-      "The key from the Figma link being implemented. Pass it whenever there is a link: a copy of a different file is rejected instead of silently serving the wrong design, and a copy that does not record its key is tied to this one.",
+      "The key from a Figma link, only when the user gave one: a copy of a different file is then rejected instead of silently serving the wrong design. Omit it when the user names screens by page and frame.",
     ),
 });
 
@@ -38,24 +38,23 @@ function normalizePath(raw: string): string {
 async function handler(params: UseFigFileParams, figmaService: FigmaService) {
   try {
     const { path, fileKey } = parametersSchema.parse(params);
-    const { document, path: resolved } = await figmaService.useFigFile(
-      normalizePath(path),
-      fileKey,
-    );
-    const key = document.fileKey ?? fileKey;
-    if (!key) {
-      throw new Error(
-        `${resolved} does not record which Figma file it was saved from. Call use_fig_file again with the fileKey from the Figma link.`,
-      );
-    }
+    const {
+      document,
+      path: resolved,
+      fileKey: key,
+    } = await figmaService.useFigFile(normalizePath(path), fileKey);
     const saved = document.exportedAt ? `, saved ${document.exportedAt}` : "";
+    const pages = document.pageNames.map((name) => `"${name}"`).join(", ");
     return {
       content: [
         {
           type: "text" as const,
           text:
-            `Loaded "${document.fileName}" from ${resolved} (file key ${key}${saved}). ` +
-            `Design reads for figma.com/design/${key} now come from this copy; continue the task.`,
+            `Loaded "${document.fileName}" from ${resolved}${saved}. Use fileKey ${key} for every read of this file. ` +
+            `Pages: ${pages}. ` +
+            "When the user names screens by page and frame, call get_figma_outline with this fileKey, " +
+            "match their page and frame names (ask if a name matches more than one frame or none), " +
+            "then call get_figma_data once per frame by its id; continue the task.",
         },
       ],
     };
@@ -77,9 +76,8 @@ async function handler(params: UseFigFileParams, figmaService: FigmaService) {
 export const useFigFileTool = {
   name: "use_fig_file",
   description:
-    "Load a .fig file the user saved from Figma (File → Save local copy…) so design reads for that file come from it, with no Figma API call. " +
-    "Call it as soon as the user sends a .fig path in the chat, before get_figma_data. " +
-    "Copies saved in ~/Downloads are found without it.",
+    "Load a .fig file the user saved from Figma (File → Save local copy…). Returns the fileKey to use with the other tools and the file's page names, with no Figma API call. " +
+    "Call it as soon as the user sends a .fig path in the chat, before any other tool.",
   parametersSchema,
   handler,
 } as const;

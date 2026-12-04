@@ -32,7 +32,7 @@ const serverInfo = {
 // first, how to scope fetches, and how to read fields whose meaning isn't
 // obvious from their names.
 const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
-1. Given a URL with node-id, call get_figma_data with that fileKey and nodeId (node-id "1-6" → "1:6"). Given a file or page URL without a frame, call get_figma_outline first and fetch one frame at a time — whole-page payloads lose precision and may exceed the tool-result limit.
+1. Design data comes from a .fig the user saved from Figma (File → Save local copy…), with no Figma API call. The usual request names the screens by page and frame ("page Flows, frames Mobile / 01 and Desktop / 01") and gives the .fig's path: call use_fig_file with the path, then get_figma_outline with the fileKey it returns to find each named frame (a SECTION's frames are listed by passing its id as nodeId), then get_figma_data once per frame. Match names as the user wrote them; if one matches several frames or none, ask. A Figma URL works too: node-id "1-6" is nodeId "1:6", and a saved copy in ~/Downloads is found by the URL's file key. Fetch one frame at a time — whole-page payloads lose precision and may exceed the tool-result limit.
 2. Treat get_figma_data values as exact: px sizes, gaps, paddings, colors and text styles are the design's own numbers. Do not round or substitute.
 3. layout.dimensions.minWidth/maxWidth/minHeight/maxHeight are authored constraints; apply them as CSS min-/max- properties. A stroke takes no space (draw it as an inset box-shadow or outline) unless strokesInLayout is true, where it adds to the size like a CSS border.
 4. vars maps a property to the design token (Figma variable) bound to it; VARIABLES lists each token's value per mode (e.g. Light/Dark). Prefer emitting tokens as CSS custom properties over hardcoding the resolved values.
@@ -41,7 +41,7 @@ const SERVER_INSTRUCTIONS = `Workflow for implementing a Figma design:
 7. template=EL-… nodes share the body in ELEMENTS; GLOBAL_VARS holds styles used 2+ times.
 8. Read NOTES first: they say what data is missing and why.
 9. For images and icons, call download_figma_images with the imageRef / node ids from the data. Compare your result against a PNG render of the frame when possible.
-10. Design data comes from a .fig the user saved from Figma (File → Save local copy…), with no Figma API call. Copies in ~/Downloads (or FIGMA_FIG_FILES) are found by the link's file key; when the user sends a .fig path in the chat, call use_fig_file with it first. If a call answers STOP because no copy is available, end your turn and ask the user for the file as that message says; never implement, estimate or fall back to screenshots while it is missing. A NOTE names the copy and the date it was saved; if the user mentions design edits made after that date, ask them to save the copy again.`;
+10. No .fig, no design: if the user asks to implement Figma screens without sending a .fig path (or a link to a file already saved in ~/Downloads), or a call answers STOP, end your turn and ask them to save the file with File → Save local copy… and send its path (dragging the file into the terminal pastes it). Never implement, estimate or fall back to screenshots or memory while it is missing. A NOTE names the copy and the date it was saved; if the user mentions design edits made after that date, ask them to save the copy again.`;
 
 type ServerTransport = Extract<Transport, "stdio" | "http">;
 

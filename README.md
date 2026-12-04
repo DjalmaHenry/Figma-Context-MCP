@@ -4,8 +4,8 @@
 no paid seat.**
 
 FigLocal is an [MCP](https://modelcontextprotocol.io/) server. You save a Figma file once with
-**File → Save local copy…**, paste a frame link into Claude Code (or any MCP client), and the
-agent gets the frame's exact layout, styles, design tokens, components and icons — decoded on your
+**File → Save local copy…**, send its path to Claude Code (or any MCP client) with the page and
+frame names to implement, and the agent gets each frame's exact layout, styles, design tokens, components and icons — decoded on your
 machine from the saved `.fig`.
 
 - **Free.** View access to the Figma file is enough. No REST quota to exhaust, no Dev or Full seat.
@@ -21,11 +21,11 @@ machine from the saved `.fig`.
 ```mermaid
 flowchart LR
   F["Figma<br/>File → Save local copy…"] -->|design.fig| D[("~/Downloads<br/>or a path sent in chat")]
-  A["Coding agent<br/>(Claude Code)"] -->|"frame link"| S
+  A["Coding agent<br/>(Claude Code)"] -->|".fig path + page/frame names"| S
 
   subgraph S["FigLocal MCP"]
     direction TB
-    L["Library<br/>match link → .fig by file key"] --> K["Decoder<br/>ZIP → Kiwi schema → nodes"]
+    L["Library<br/>load the .fig sent,<br/>find frames by name"] --> K["Decoder<br/>ZIP → Kiwi schema → nodes"]
     K --> C["Scene<br/>instances expanded:<br/>overrides, props, variables"]
     C --> R["REST-shaped nodes"]
     R --> X["Extractors<br/>layout · text · visuals ·<br/>components · tokens"]
@@ -38,8 +38,9 @@ flowchart LR
   V --> A
 ```
 
-1. **Library** (`src/services/fig-files.ts`) — finds the saved copy whose file key matches the
-   link, in `~/Downloads`, in the folders configured, or at a path the user sent in the chat.
+1. **Library** (`src/services/fig-files.ts`) — loads the copy at the path the user sent and hands
+   the agent a key to address it; frames are then found by name in the file's outline. A Figma
+   link also works: its file key is matched against copies in `~/Downloads` and configured folders.
    Each file is decoded once and kept until it changes on disk; the newest save wins.
 2. **Decoder** (`src/fig/read.ts`) — a `.fig` is a ZIP holding `canvas.fig` (a Kiwi-encoded
    message plus the schema that describes it), `meta.json` and the image assets.
@@ -74,29 +75,32 @@ Restart Claude Code after adding or rebuilding the server. For other MCP clients
 ## Use
 
 1. **Save the design.** In Figma (web or desktop), open the file and use
-   **File → Save local copy…**. Save it into `~/Downloads`, or anywhere and send the path in the
-   chat — dragging the file into the terminal pastes it.
-2. **Ask for the screen.** Paste the frame link into the chat:
-   `Implement this screen: https://www.figma.com/design/<fileKey>/...?node-id=21-40`
+   **File → Save local copy…**.
+2. **Send the file and name the screens.** Give the `.fig` path (dragging the file into the
+   terminal pastes it), the page, and the frame names:
+   `Implement the frames "Mobile / 01 Event info" and "Mobile / 02 Ticket selection" from the
+Flows page of ~/Downloads/design-system.fig`
+   The agent loads the file, lists the page, and fetches each named frame. If a name matches more
+   than one frame, or none, it asks. A frame link (`...?node-id=21-40`) works in place of names.
 3. **Refresh after design changes.** The copy is a snapshot. Every response states which copy it
    was read from and when it was saved; save again when the design changes.
 
 ### When the file is missing, the agent stops
 
-If no saved copy of the linked file is found, the read answers **STOP** instead of data: the
-agent is told not to implement, estimate or fall back to screenshots, and to end its turn asking
-you for the `.fig`. Send the path (or save it into `~/Downloads` and say so) and the agent loads it
-with `use_fig_file` and continues. A copy of a different file is rejected rather than served for
-the wrong link.
+If you ask for screens without sending the `.fig`, the agent is instructed to stop and ask for it,
+and any read with no saved copy behind it answers **STOP** instead of data: the agent must not
+implement, estimate or fall back to screenshots, and ends its turn asking you for the file. Send
+the path and the agent loads it with `use_fig_file` and continues. When a link was given, a copy
+of a different file is rejected rather than served for the wrong design.
 
 ### Tools
 
-| Tool                    | Use                                                                                                                          |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `get_figma_outline`     | Pages, top-level frames and sections with ids and sizes, prototype flow starting points. First call for a file or page link. |
-| `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame; `NOTES` says what is missing and why.                 |
-| `download_figma_images` | Image fills and SVG icons. From a saved copy, request icons by the instance id in the data to get that instance's colors.    |
-| `use_fig_file`          | Loads a `.fig` the user sent by path, tied to the link's file key. Copies in `~/Downloads` need no call.                     |
+| Tool                    | Use                                                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_figma_outline`     | Pages, top-level frames and sections with ids and sizes, prototype flow starting points. Lists a SECTION's frames when given its id. |
+| `get_figma_data`        | Exact implementation data for one frame or node. Fetch frame by frame; `NOTES` says what is missing and why.                         |
+| `download_figma_images` | Image fills and SVG icons. From a saved copy, request icons by the instance id in the data to get that instance's colors.            |
+| `use_fig_file`          | Loads a `.fig` the user sent by path; returns the file key to read it with and its page names.                                       |
 
 ### What the output carries
 
